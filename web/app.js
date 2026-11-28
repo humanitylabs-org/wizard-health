@@ -312,10 +312,11 @@ function renderAll() {
   el('screen').hidden = !data;
   el('dock').hidden = !data;
   if (!data) { renderEmpty(); return; }
-  const p = primary(), ok = p && (fresh(p) || p.local);
+  // 0.19.1: the server's state also counts a source whose newest night is old (battery out, not worn) as behind
+  const p = primary(), ok = p && (p.local || (p.state ? p.state === 'connected' : fresh(p)));
   const dot = el('srcdot');
   dot.className = 'hl-srcdot ' + (ok ? 'ok' : 'stale');
-  dot.setAttribute('aria-label', p ? `Sources: ${p.name} ${p.local ? 'in Health' : ok ? 'up to date' : live(p) ? 'synced ' + ago(p.last_sync) : (STATUS[p.status] || ['not connected'])[0].toLowerCase()}` : 'Sources');
+  dot.setAttribute('aria-label', p ? `Sources: ${p.name} ${p.local ? 'in Health' : ok ? 'up to date' : p.stale_reason ? p.stale_reason : live(p) ? 'synced ' + ago(p.last_sync) : (STATUS[p.status] || ['not connected'])[0].toLowerCase()}` : 'Sources');
   if (sel && (!newest() || sel > newest())) sel = null;
   renderFocus();
   renderGraph();
@@ -604,7 +605,7 @@ function openSources() {
     if (choose && x.primary) name.append(h('span', 'hl-main', 'Main'));
     m.append(name);
     const line = st === 'local' ? x.days + (x.days === 1 ? ' day' : ' days') + (x.id === 'health-log' ? ' logged by hand' : ' imported')
-      : st === 'connected' ? 'Synced ' + ago(x.last_sync) : st === 'stale' ? 'Behind \u00b7 synced ' + ago(x.last_sync)
+      : st === 'connected' ? 'Synced ' + ago(x.last_sync) : st === 'stale' ? (x.latest_night && x.stale_reason ? x.stale_reason : 'Behind \u00b7 synced ' + ago(x.last_sync))
       : st === 'not_installed' && x.days ? 'Not installed \u00b7 ' + x.days + ' days kept' : word;
     m.append(h('small', st === 'stale' || st === 'sign_in' || st === 'needs_update' || st === 'error' ? 'hl-warn' : '', line));
     if (st === 'needs_update') m.append(h('small', 'hl-warn', 'Update ' + x.name + ' or Health'));

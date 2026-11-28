@@ -41,7 +41,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 ROOT = Path(__file__).resolve().parent.parent if '__file__' in globals() else Path(os.environ.get('APP_ROOT', '.')).resolve()
 DATA = Path(os.environ.get('DATA_DIR', ROOT / '.data'))
 APP_ID = 'wizard-health'
-VERSION = '0.19.0'
+VERSION = '0.19.1'
 PREFIX = '/' + APP_ID
 PORT = os.environ.get('PORT', '8826')
 CONTRACT = 'wizard.health-data/1'
@@ -82,6 +82,11 @@ FEEL_ALIASES = {'ready': 'ready', 'good': 'ready', 'green': 'ready', 'so-so': 's
                 'rundown': 'run-down', 'tired': 'run-down', 'bad': 'run-down', 'red': 'run-down'}
 MAX_IMPORT_BYTES = int(os.environ.get('HEALTH_MAX_IMPORT_BYTES', str(4 * 1024 * 1024)))
 STALE_HOURS = 3   # a connected source that has not synced for this long is shown as behind
+# 0.19.1: a connected source whose newest night ended this long ago is behind too, even while its cloud link syncs
+# fine (a WHOOP band out of battery keeps syncing nothing new; no wearable API tells Health its battery level).
+DATA_STALE_HOURS = float(os.environ.get('HEALTH_DATA_STALE_HOURS', '36'))
+NOTIFY_URL = os.environ.get('WIZARD_NOTIFY_URL', 'http://notifications:8080/mcp').strip()
+NOTIFY_RETRY_SECONDS = 3600
 ENV_SOURCES = [s.split('=', 1) for s in os.environ.get('HEALTH_SOURCES', '').split(',') if '=' in s]
 PROBE_TTL = float(os.environ.get('HEALTH_PROBE_TTL', '90'))
 PULL_MINUTES = float(os.environ.get('HEALTH_PULL_MINUTES', '10'))
@@ -465,8 +470,77 @@ def _loop():
             pull_all(fresh_probe=True)
         except Exception:  # noqa: BLE001 - one bad connector reply must not stop the loop
             pass
+        try:
+            stale_notify_tick()
+        except Exception as e:  # noqa: BLE001 - a notification problem never stops pulling
+            print(f'stale-notify: round failed: {type(e).__name__}', flush=True)
         WAKE.wait(LOOP_SECONDS)
         WAKE.clear()
+
+
+# ---- 0.19.1 one Notifications alert when a wearable stops sending nights ----
+# Through the box's Notifications app (its `notify` tool on http://notifications:8080/mcp; wizard.md
+# `uses: [notifications]`, the same contract the Tracker uses). ONE alert per stale stretch: when a connected
+# source's newest night first passes DATA_STALE_HOURS. Kept in settings `stale_told` (source -> the night it told
+# about); a new night clears it, so the next stretch is told once again. A failed send is retried at most hourly.
+
+def notify_owner(title, message, priority='default'):
+    """One alert through the Notifications app's `notify` tool. True only when it answered that it was sent."""
+    u = urlsplit(NOTIFY_URL)
+    if u.scheme != 'http' or u.username or u.password or not u.hostname:
+        return False
+    args = {'title': title[:120], 'message': message[:600], 'priority': priority, 'app': APP_ID}
+    body = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'notify', 'arguments': args}}).encode()
+    req = urllib.request.Request(NOTIFY_URL, data=body, method='POST', headers={
+        'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'User-Agent': f'{APP_ID}/{VERSION}'})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            raw = r.read(65536).decode('utf-8', 'replace')
+    except (OSError, urllib.error.URLError, ValueError):
+        return False
+    m = re.search(r'\{.*\}', raw, re.S)   # plain JSON or one SSE data line
+    try:
+        res = (json.loads(m.group(0)).get('result') or {}) if m else {}
+    except ValueError:
+        return False
+    return bool(res) and not res.get('isError')
+
+
+def stale_notify_tick(post=None, now=None):
+    """One round -> {source id: what it did}. Tells once per stale stretch per connected source."""
+    post = post or notify_owner
+    now = now or _now()
+    try:
+        told = json.loads(_setting('stale_told') or '{}')
+    except ValueError:
+        told = {}
+    if not isinstance(told, dict):
+        told = {}
+    did, changed = {}, False
+    for s in sources_info()['sources']:
+        sid = s['id']
+        if s.get('local') or not s.get('connected') or not s.get('held_days'):
+            continue
+        lag = data_behind(sid, s.get('name'), now=now)
+        mark = told.get(sid) if isinstance(told.get(sid), dict) else {}
+        if not lag['behind']:
+            if mark:
+                told.pop(sid, None)
+                changed = True
+            continue
+        if mark.get('night') == lag['latest_night'] and (mark.get('sent') or now.timestamp() - float(mark.get('tried') or 0) < NOTIFY_RETRY_SECONDS):
+            did[sid] = 'already told' if mark.get('sent') else 'waiting to retry'
+            continue
+        name = s.get('name') or sid
+        sent = post(f'No new {name} data since {_short_day(lag["latest_night"])}',
+                    f"No new {name} data since {_short_day(lag['latest_night'])}. Check it's charged and on your wrist.")
+        told[sid] = {'night': lag['latest_night'], 'sent': bool(sent), 'tried': int(now.timestamp())}
+        changed = True
+        did[sid] = 'told' if sent else 'send failed'
+        print(f"stale-notify: {sid} newest night {lag['latest_night']}: {did[sid]}", flush=True)
+    if changed:
+        _setting('stale_told', json.dumps(told))
+    return did
 
 
 def _source_rows():
@@ -507,9 +581,9 @@ def primary_source(live=None, rows=None):
     return next((s for s in order if s in live and s not in LOCAL), None)
 
 
-def _state(status, installed, connected, last_sync):
-    """The one word the Sources sheet shows: connected, stale (connected but behind), not_set_up, sign_in,
-    needs_update, error or not_installed."""
+def _state(status, installed, connected, last_sync, data_behind=False):
+    """The one word the Sources sheet shows: connected, stale (connected but behind: not synced for STALE_HOURS, or
+    0.19.1 its newest night is over DATA_STALE_HOURS old), not_set_up, sign_in, needs_update, error or not_installed."""
     if status == 'local':
         return 'local'
     if not installed:
@@ -517,8 +591,51 @@ def _state(status, installed, connected, last_sync):
     if status == 'needs_update':
         return 'needs_update'
     if connected:
-        return 'stale' if _ago(last_sync) > STALE_HOURS * 3600 else 'connected'
+        return 'stale' if data_behind or _ago(last_sync) > STALE_HOURS * 3600 else 'connected'
     return {'not_configured': 'not_set_up', 'disconnected': 'not_set_up', 'needs_login': 'sign_in'}.get(status, 'error')
+
+
+def _short_day(iso):
+    """'2026-11-19' -> 'Nov 19'."""
+    d = dt.date.fromisoformat(iso)
+    return f'{d:%b} {d.day}'
+
+
+def _latest_night(sid):
+    """(date, end) of the source's newest day that has a night in it (end: the sleep's end, aware UTC), or (None, None)."""
+    with LOCK:
+        c = db()
+        try:
+            rows = c.execute('SELECT date, data FROM days WHERE source=? ORDER BY date DESC LIMIT 7', (sid,)).fetchall()
+        finally:
+            c.close()
+    for r in rows:
+        try:
+            s = json.loads(r['data']).get('sleep') or {}
+        except ValueError:
+            continue
+        if s.get('asleep_h') is not None and s.get('end'):
+            try:
+                end = dt.datetime.fromisoformat(str(s['end']).replace('Z', '+00:00'))
+            except ValueError:
+                continue
+            return r['date'], end if end.tzinfo else end.replace(tzinfo=dt.timezone.utc)
+    return None, None
+
+
+def data_behind(sid, name=None, now=None):
+    """0.19.1: is a connected source's newest night more than DATA_STALE_HOURS old? -> {'behind', 'latest_night',
+    'hours', 'reason'}. Wearable clouds keep syncing when the device sends nothing (battery out, not worn), so this
+    is the only sign Health gets."""
+    day, end = _latest_night(sid)
+    if not day:
+        return {'behind': False, 'latest_night': None, 'hours': None, 'reason': None}
+    hours = ((now or _now()) - end).total_seconds() / 3600
+    behind = hours > DATA_STALE_HOURS
+    n = max(1, int(hours // 24))
+    reason = (f"No new night from {name or sid} since {_short_day(day)}, over {n} day{'s' if n != 1 else ''} ago. "
+              "It's probably out of battery or not being worn.") if behind else None
+    return {'behind': behind, 'latest_night': day, 'hours': round(hours, 1), 'reason': reason}
 
 
 def sources_info():
@@ -548,9 +665,14 @@ def sources_info():
             status = 'needs_update'
         connected = bool(p) and p['status'] in LIVE and p['contract_ok']
         scales = base.get('scales') or {}
-        out.append({'id': sid, 'name': base.get('name') or r.get('name') or sid, 'provider': base.get('provider') or r.get('provider'),
+        name = base.get('name') or r.get('name') or sid
+        lag = data_behind(sid, name) if connected and held and sid not in LOCAL else {}
+        out.append({'id': sid, 'name': name, 'provider': base.get('provider') or r.get('provider'),
                     'app_path': base.get('app_path') or r.get('app_path') or f'/{sid}/', 'installed': bool(p), 'status': status,
-                    'state': _state(status, bool(p), connected, base.get('last_sync')),
+                    'state': _state(status, bool(p), connected, base.get('last_sync'), lag.get('behind')),
+                    'stale_reason': lag.get('reason') or (f'{name} has not synced for over {STALE_HOURS} hours.'
+                                                          if connected and sid not in LOCAL and _ago(base.get('last_sync')) > STALE_HOURS * 3600 else None),
+                    'latest_night': lag.get('latest_night'),
                     'connected': connected, 'account': base.get('account'),
                     'last_sync': base.get('last_sync'), 'next_sync': base.get('next_sync') if p else None,
                     'last_pull': r.get('last_pull'), 'pull_error': r.get('pull_error'), 'error': base.get('error') if p else None,
@@ -1590,6 +1712,30 @@ def report_section(args, now=None):
     rec, sl = s['readiness'], s['sleep']
     rc = s.get('recovery_colour') or 'grey'
     sb = s.get('sleep_band') or {}
+    yesterday = (dt.date.fromisoformat(report_date) - dt.timedelta(days=1)).isoformat()
+    if pick < yesterday:
+        # 0.19.1: last night and the night before are both missing. Say so loudly instead of showing an old night's
+        # numbers as if they were current (a WHOOP out of battery kept a 9-day-old night in the report unnoticed).
+        name = s.get('source_name') or 'your wearable'
+        gap = (dt.date.fromisoformat(report_date) - dt.date.fromisoformat(pick)).days
+        since = _short_day(pick)
+        warn = (f"Your {name} hasn't sent a new night in {gap} days. It's probably out of battery or not being worn.")
+        old = [f"Recovery {rec['score']:.0f}%" if rec.get('score') is not None and not rec.get('felt') else '',
+               f"sleep {_report_hm(sl['asleep_h'])}" if sl.get('asleep_h') is not None else '']
+        old = ', '.join(x for x in old if x)
+        end = dt.date.fromisoformat(report_date)
+        strip_days = [(end - dt.timedelta(days=6 - i)).isoformat() for i in range(7)]
+        rows = [{'name': 'Recovery', 'tones': [(days.get(k) or {}).get('recovery_colour') for k in strip_days]},
+                {'name': 'Sleep', 'tones': [((days.get(k) or {}).get('sleep_band') or {}).get('colour') for k in strip_days]}]
+        card = {'kind': 'health', 'v': 1, 'day': pick, 'label': f'No new data since {since}', 'link': PREFIX + '/',
+                'stale': True, 'stale_days': gap,
+                'tiles': [{'name': name, 'value': f'{gap} days', 'word': 'No new data', 'tone': 'red',
+                           'note': f'last night in: {since}'}],
+                'line': warn, 'strip': {'days': strip_days, 'rows': rows}}
+        lines = [f'_Last scored night, {since}: {old} (old, not current)._'] if old else []
+        out['sections'].append(dict(base, card=card, lines=lines, final=False, stale=True, night_end=sl.get('end'),
+                                    woke_at=wake['woke_at'], night_final=False, final_at=wake['final_at']))
+        return out
     tiles = [
         {'name': 'Recovery', 'value': _REC_WORD.get(rc, '–') if rec.get('felt') else f"{rec['score']:.0f}%",
          'word': _REC_WORD.get(rc, 'No data'), 'tone': rc,
@@ -1616,7 +1762,8 @@ def report_section(args, now=None):
     if show_activity:   # 0.16.3: finished days only; the report's own day is still running, so its square stays empty
         rows.append({'name': 'Activity', 'tones': [((days.get(k) or {}).get('activity_match') or {}).get('colour')
                                                    if k < report_date else None for k in strip_days]})
-    label, final = ('Last night' if pick == report_date else 'Latest scored'), False
+    # one night missing (pick is yesterday's): the night shown is named by its date, not a quiet 'Latest scored'
+    label, final = ('Last night' if pick == report_date else f'Latest scored: {_short_day(pick)}'), False
     if pick == report_date:
         final = wake['night_final']
         if not final:
