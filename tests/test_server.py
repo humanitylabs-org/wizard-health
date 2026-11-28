@@ -313,7 +313,8 @@ class HealthTest(unittest.TestCase):
         self.assertEqual(r['sections'][0]['card']['label'], 'Last night')
         self.assertTrue(S.report_section(dict(q, settle_h='0'), now=dt.datetime(2026, 10, 20, 7, 31, tzinfo=utc))['sections'][0]['final'])
         later = S.report_section({'date': '2026-10-22'}, now=dt.datetime(2026, 10, 22, 9, 0, tzinfo=utc))['sections'][0]
-        self.assertEqual((later['card']['day'], later['card']['label'], later['final']), (END.isoformat(), 'Latest scored', False))
+        # 0.19.1: two nights missing (Oct 21 and 22): loud, not a quiet 'Latest scored'
+        self.assertEqual((later['card']['day'], later['card']['label'], later['final']), (END.isoformat(), 'No new data since Oct 20', False))
         monday = S.report_section({'date': '2026-10-19', 'tz': 'Asia/Bangkok'})['sections'][0]
         self.assertIn("**Last 7 nights' sleep**", monday['lines'])
         self.assertTrue(any(ln.startswith('- Slept 7h 0m a night') for ln in monday['lines']))
@@ -357,6 +358,75 @@ class HealthTest(unittest.TestCase):
             S.switch_on = orig
         if today['day'] == END.isoformat():
             self.assertIn("Today's activity target:", today['line'])
+
+    def test_8c_report_stale_wearable(self):
+        """0.19.1: a wearable that stops sending nights (battery out, not worn) while its cloud link still syncs.
+        One missing night keeps the card with its date in the label; two or more turn it into a loud 'No new data'
+        card naming the source; the Sources state is stale with a plain reason; Notifications is told once."""
+        S, utc = self.S, dt.timezone.utc
+        self.whoop.change(END.isoformat(), readiness={'score': 41, 'band': 'low', 'state': 'scored', 'calibrating': False})
+        S.pull_all(force=True)
+        now = dt.datetime(2026, 10, 29, 2, 0, tzinfo=utc)
+        # last night missing only: the night before is shown, named by its date
+        sec = S.report_section({'date': '2026-10-21', 'tz': 'Asia/Bangkok'}, now=dt.datetime(2026, 10, 21, 2, 0, tzinfo=utc))['sections'][0]
+        self.assertEqual(sec['card']['label'], 'Latest scored: Oct 20')
+        self.assertEqual([t['name'] for t in sec['card']['tiles']], ['Recovery', 'Sleep'])
+        self.assertNotIn('stale', sec)
+        # nine nights missing: loud, the old numbers only as dated context
+        r = S.report_section({'date': '2026-10-29', 'tz': 'Asia/Bangkok'}, now=now)
+        sec = r['sections'][0]
+        card = sec['card']
+        self.assertTrue(sec['stale'] and card['stale'])
+        self.assertEqual(card['label'], 'No new data since Oct 20')
+        self.assertEqual(card['day'], END.isoformat())
+        self.assertEqual(card['line'], "Your WHOOP hasn't sent a new night in 9 days. It's probably out of battery or not being worn.")
+        self.assertEqual(card['tiles'], [{'name': 'WHOOP', 'value': '9 days', 'word': 'No new data', 'tone': 'red',
+                                          'note': 'last night in: Oct 20'}])
+        self.assertEqual(sec['lines'], ['_Last scored night, Oct 20: Recovery 41%, sleep 7h 0m (old, not current)._'])
+        self.assertEqual(card['strip']['days'][-1], '2026-10-29')        # the strip ends today: the empty days show the gap
+        self.assertEqual(card['strip']['rows'][0]['tones'][-1], None)
+        self.assertFalse(sec['final'])
+        # the data age check behind the Sources state
+        self.assertFalse(S.data_behind('wizard-whoop', 'WHOOP', now=dt.datetime(2026, 10, 21, 12, 0, tzinfo=utc))['behind'])   # 28.5 h
+        lag = S.data_behind('wizard-whoop', 'WHOOP', now=dt.datetime(2026, 10, 22, 0, 0, tzinfo=utc))                       # 40.5 h
+        self.assertTrue(lag['behind'])
+        self.assertEqual((lag['latest_night'], lag['reason']), (END.isoformat(), "No new night from WHOOP since Oct 20, over 1 day ago. It's probably out of battery or not being worn."))
+        # the fixture's newest night is weeks before the real clock: connected and freshly synced, still stale
+        self.whoop.last_sync = S._iso()
+        S._PROBE.update(at=0, list=None)
+        w = next(s for s in S.status_info()['sources'] if s['id'] == 'wizard-whoop')
+        self.assertEqual((w['status'], w['connected'], w['state'], w['latest_night']), ('connected', True, 'stale', END.isoformat()))
+        self.assertTrue(w['stale_reason'].startswith('No new night from WHOOP since Oct 20'))
+        code, body = http(self.port, 'POST', '/mcp', {'jsonrpc': '2.0', 'id': 4, 'method': 'tools/call', 'params': {'name': 'health_status', 'arguments': {}}})
+        self.assertIn('No new night from WHOOP since Oct 20', body.decode())
+        # one Notifications alert per stale stretch, never daily
+        S._setting('stale_told', clear=True)
+        sent = []
+        ok = lambda t, m: sent.append((t, m)) or True
+        self.assertEqual(S.stale_notify_tick(post=ok, now=now).get('wizard-whoop'), 'told')
+        self.assertIn(('No new WHOOP data since Oct 20', "No new WHOOP data since Oct 20. Check it's charged and on your wrist."), sent)
+        n = len(sent)
+        for later in (now + dt.timedelta(days=1), now + dt.timedelta(days=5)):
+            self.assertEqual(S.stale_notify_tick(post=ok, now=later).get('wizard-whoop'), 'already told')
+        self.assertEqual(len(sent), n)
+        # fresh again (a new night arrived) clears the mark; the next stretch is told once more
+        self.assertNotIn('wizard-whoop', S.stale_notify_tick(post=ok, now=dt.datetime(2026, 10, 20, 12, 0, tzinfo=utc)))
+        self.assertNotIn('wizard-whoop', json.loads(S._setting('stale_told') or '{}'))
+        self.assertEqual(S.stale_notify_tick(post=ok, now=now).get('wizard-whoop'), 'told')
+        # Notifications not answering: not marked as told, retried at most hourly
+        S._setting('stale_told', clear=True)
+        fail = lambda t, m: False
+        self.assertEqual(S.stale_notify_tick(post=fail, now=now).get('wizard-whoop'), 'send failed')
+        self.assertEqual(S.stale_notify_tick(post=fail, now=now + dt.timedelta(minutes=10)).get('wizard-whoop'), 'waiting to retry')
+        self.assertEqual(S.stale_notify_tick(post=ok, now=now + dt.timedelta(hours=2)).get('wizard-whoop'), 'told')
+        S._setting('stale_told', clear=True)
+        # the notify call itself: nothing listens there, so it reports not sent
+        keep_url, S.NOTIFY_URL = S.NOTIFY_URL, 'http://127.0.0.1:9/mcp'
+        try:
+            self.assertFalse(S.notify_owner('t', 'm'))
+        finally:
+            S.NOTIFY_URL = keep_url
+        self.assertEqual(S.NOTIFY_URL, 'http://notifications:8080/mcp')
 
     def test_9_wake_signal(self):
         """0.16 wake signal: woke_at straight from the source's sleep end; night_final once scored, settled (30 min)
@@ -544,7 +614,8 @@ class MultiSourceTest(unittest.TestCase):
         self.assertIsNone(S._setting('primary'))
         self.assertEqual(S.sources_info()['primary'], 'wizard-whoop')
         # a connected source that has not synced for hours is shown as behind
-        keep = self.oura.last_sync
+        keep, keep_h = self.oura.last_sync, S.DATA_STALE_HOURS
+        S.DATA_STALE_HOURS = 1e9          # the fixture's nights are weeks old; this part tests sync age alone
         try:
             self.oura.last_sync = '2026-01-01T00:00:00.000Z'
             S._PROBE.update(at=0, list=None)
@@ -553,7 +624,7 @@ class MultiSourceTest(unittest.TestCase):
             S._PROBE.update(at=0, list=None)
             self.assertEqual(next(s for s in S.sources_info()['sources'] if s['id'] == 'wizard-oura')['state'], 'connected')
         finally:
-            self.oura.last_sync = keep
+            self.oura.last_sync, S.DATA_STALE_HOURS = keep, keep_h
 
     def test_4_no_readiness_source(self):
         S = self.S
