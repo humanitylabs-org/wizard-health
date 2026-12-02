@@ -1,6 +1,6 @@
 # Source and license notice
 
-Health started from Wizard App Manager's hello-wizard reference template (GPL-3.0-only) and keeps its canonical Wizard style snapshot (`web/boot.js`, `web/wizard-tokens.css`, `web/wizard-ui.css`, `web/wizard-sheet.js`, `web/standalone.css`, pinned by `appearance-provenance.json`) unchanged. The view loads the shared `/wizard-os-home/core/app-client.js`. The server is Python standard library only. The dashboard drawing (recovery ring, stage bar, trend charts) moved here from the WHOOP connector app (oscarhenrycollins/wizard-whoop, same authors and license). WHOOP is a trademark of WHOOP, Inc.; Health is not affiliated with any wearable maker. Distributed under GPL-3.0-only; no warranty. This repository contains no health data or credentials.
+Health started from Wizard App Manager's hello-wizard reference template (MIT) and keeps its canonical Wizard style snapshot (`web/boot.js`, `web/wizard-tokens.css`, `web/wizard-ui.css`, `web/wizard-sheet.js`, `web/standalone.css`, pinned by `appearance-provenance.json`) unchanged. The view loads the shared `/wizard-os-home/core/app-client.js`. The server is Python standard library only. The dashboard drawing (recovery ring, stage bar, trend charts) moved here from the WHOOP connector app (oscarhenrycollins/wizard-whoop, same authors and license). WHOOP is a trademark of WHOOP, Inc.; Health is not affiliated with any wearable maker. Distributed under MIT; no warranty. This repository contains no health data or credentials.
 
 ## Health 0.3 looks (motion and drawing)
 
