@@ -41,7 +41,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 ROOT = Path(__file__).resolve().parent.parent if '__file__' in globals() else Path(os.environ.get('APP_ROOT', '.')).resolve()
 DATA = Path(os.environ.get('DATA_DIR', ROOT / '.data'))
 APP_ID = 'wizard-health'
-VERSION = '0.19.2'
+VERSION = '0.19.3'
 PREFIX = '/' + APP_ID
 PORT = os.environ.get('PORT', '8826')
 CONTRACT = 'wizard.health-data/1'
@@ -1963,11 +1963,18 @@ class Handler(BaseHTTPRequestHandler):
         if not _host_ok(host):
             self.send(403, {'error': 'Unknown host.'}); return True
         origin = (self.headers.get('Origin') or '').lower()
-        if origin and origin not in TRUSTED_ORIGINS and urlsplit(origin).netloc != host:
+        if origin and origin not in TRUSTED_ORIGINS and urlsplit(origin).netloc != host and not (origin == 'null' and self.page_file()):
             self.send(403, {'error': 'Cross-origin request refused.'}); return True
         if write and not origin and (self.headers.get('Sec-Fetch-Site') or '') == 'cross-site':
             self.send(403, {'error': 'Cross-origin request refused.'}); return True
         return False
+
+    def page_file(self):
+        """A GET/HEAD of one of the page's own script/style/icon files. Wizard's sealed app windows (browser boundary,
+        wizard-os#133) load them from an opaque origin, and Chromium names it `Origin: null` even on a plain script or
+        stylesheet load; they hold no data, so that may load them. The page, the API and writes keep the rule."""
+        name = self.route()[1:]
+        return self.command in ('GET', 'HEAD') and '/' not in name and Path(name).suffix in ('.js', '.css', '.svg')
 
     def send(self, code, body=None, kind='application/json'):
         b = body if isinstance(body, bytes) else b'' if body is None else json.dumps(body, ensure_ascii=False).encode()
