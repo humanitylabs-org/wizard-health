@@ -301,7 +301,7 @@ for (const root of document.querySelectorAll('.hl-panel')) {
 }
 // Panels the window shows right now (hidden ones have no width to size a graph by).
 // Narrow windows have two tabs: Activity, and Recovery with Sleep under it.
-const TAB = { activity: ['activity'], recovery: ['recovery', 'sleep'] };
+const TAB = { activity: ['activity'], recovery: ['recovery', 'sleep'], blood: [] };   // blood: the Blood tab (blood.js, switch blood-results)
 const visible = () => wide() ? METRICS.map(m => P[m]) : TAB[METRIC].map(m => P[m]);
 // Tiled desktop windows fold the slim Recovery and Sleep cards (keep 1100 in step with styles.css); phones fold every card.
 const foldable = m => !wide() || (m !== 'activity' && app.clientWidth < 1100);
@@ -311,6 +311,7 @@ function renderAll() {
   el('empty').hidden = data;
   el('screen').hidden = !data;
   el('dock').hidden = !data;
+  app.classList.toggle('hl-has-data', data);
   if (!data) { renderEmpty(); return; }
   // 0.19.1: the server's state also counts a source whose newest night is old (battery out, not worn) as behind
   const p = primary(), ok = p && (p.local || (p.state ? p.state === 'connected' : fresh(p)));
@@ -344,6 +345,7 @@ function renderFocus() {
   renderReply(iso);
   for (const m of METRICS) focusPanel(P[m], iso);
   for (const b of el('metric').children) b.setAttribute('aria-checked', String(b.dataset.m === METRIC));
+  app.classList.toggle('hl-blood-tab', METRIC === 'blood');
   for (const m of METRICS) P[m].root.classList.toggle('is-on', TAB[METRIC].includes(m));
 }
 function focusPanel(X, iso) {

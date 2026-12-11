@@ -34,6 +34,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -1885,7 +1886,7 @@ LOG_TOOL = {'name': 'health_log_day', 'description': "Log one day by hand in Hea
 
 
 def tools():
-    return TOOLS + [LOG_TOOL]
+    return TOOLS + [LOG_TOOL] + (BLOOD_TOOLS if switch_on(BLOOD_SWITCH) else [])
 
 
 def call(name, a):
@@ -1906,6 +1907,8 @@ def call(name, a):
     if name == 'health_log_day':
         out = log_day(a)
         return {'ok': True, 'day': out['day']}
+    if name in {t['name'] for t in BLOOD_TOOLS} and switch_on(BLOOD_SWITCH):
+        return blood_call(name, a)
     raise KeyError(name)
 
 
@@ -1925,7 +1928,10 @@ def rpc(msg):
                 v = call(p.get('name'), p.get('arguments') or {})
             except KeyError:
                 return {'jsonrpc': '2.0', 'id': i, 'error': {'code': -32602, 'message': 'Unknown tool.'}}
+            img = v.pop('_image', None) if isinstance(v, dict) else None
             r = {'content': [{'type': 'text', 'text': json.dumps(v, ensure_ascii=False)}], 'structuredContent': v, 'isError': False}
+            if img:      # a lab report photo for the agent to read (health_blood_report)
+                r['content'].append({'type': 'image', 'data': img['data'], 'mimeType': img['mimeType']})
         elif m == 'ping':
             r = {}
         else:
@@ -1935,6 +1941,737 @@ def rpc(msg):
     except (ValueError, TypeError, AttributeError):
         r = {'content': [{'type': 'text', 'text': 'Invalid arguments.'}], 'isError': True}
     return {'jsonrpc': '2.0', 'id': i, 'result': r}
+
+
+# ---------------- blood results (#22, switch blood-results) ----------------
+# Lab results the owner drops in (a PDF, a photo or pasted report text) or types, stored on the box in one unit per
+# marker so history lines up across labs and countries. Biological age is Levine's PhenoAge (Levine et al. 2018,
+# Aging 10(4):573) from nine markers and real age. Health has no model of its own: a PDF's text layer and pasted text
+# are read here; a photo or a scanned PDF waits for the agent (health_blood_report / health_blood_add). Every read row
+# lands as "to check" and counts only once the owner saved it.
+
+BLOOD_SWITCH = 'blood-results'
+MAX_BLOOD_BYTES = int(os.environ.get('HEALTH_MAX_BLOOD_BYTES', str(15 * 1024 * 1024)))
+BLOOD_TYPES = {'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
+               'image/heic': 'heic', 'image/heif': 'heif', 'image/gif': 'gif'}
+BLOOD_ID_RE = re.compile(r'^[a-f0-9]{16}$')
+
+# id: name, gloss, canonical unit, {unit: factor to canonical}, (green lo, green hi), (yellow lo, yellow hi), aliases.
+# A value inside green is green, inside yellow (the wider band) yellow, else red. None = open-ended.
+_U = lambda **k: k
+BLOOD_MARKERS = {
+    'albumin': ('Albumin', 'protein made by the liver', 'g/L', _U(**{'g/l': 1, 'g/dl': 10}), (35, 50), (32, 55),
+                ('serum albumin', 'albumin, serum', 'albumin')),
+    'creatinine': ('Creatinine', 'how well the kidneys filter', 'µmol/L', _U(**{'umol/l': 1, 'mg/dl': 88.42, 'mmol/l': 1000}),
+                   (60, 110), (50, 130), ('creatinine, serum', 'serum creatinine', 'creatinine')),
+    'glucose': ('Fasting glucose', 'blood sugar after fasting', 'mmol/L', _U(**{'mmol/l': 1, 'mg/dl': 1 / 18.016}),
+                (3.9, 5.5), (3.5, 6.9), ('fasting plasma glucose', 'fasting glucose', 'glucose, fasting', 'glucose fasting',
+                                         'glucose, serum', 'glucose')),
+    'crp': ('CRP', 'inflammation marker', 'mg/L', _U(**{'mg/l': 1, 'mg/dl': 10, 'ug/ml': 1, 'nmol/l': 1 / 9.524}),
+            (None, 1), (None, 3), ('hs-crp', 'hscrp', 'hs crp', 'high sensitivity crp', 'c-reactive protein, cardiac',
+                                   'c-reactive protein', 'c reactive protein', 'crp')),
+    'lymph_pct': ('Lymphocytes', 'share of white cells that fight viruses', '%', _U(**{'%': 1}), (20, 40), (15, 45),
+                  ('lymphocytes %', 'lymphocyte %', 'lymphocytes percent', 'lymphocyte percent', 'lymph %', 'lymphs',
+                   'lymphocytes', 'lymphocyte', 'lymph')),
+    'mcv': ('MCV', 'average red cell size', 'fL', _U(**{'fl': 1, 'um3': 1}), (80, 100), (76, 104),
+            ('mean corpuscular volume', 'mean cell volume', 'mcv')),
+    'rdw': ('RDW', 'how much red cells vary in size', '%', _U(**{'%': 1}), (11.5, 14.5), (11, 16),
+            ('red cell distribution width', 'red cell dist width', 'rdw-cv', 'rdw cv', 'rdw')),
+    'alp': ('ALP', 'liver and bone enzyme', 'U/L', _U(**{'u/l': 1, 'iu/l': 1, 'ukat/l': 60}), (40, 130), (30, 150),
+            ('alkaline phosphatase', 'alk phos', 'alk. phosphatase', 'alp')),
+    'wbc': ('White blood cells', 'cells that fight infection', '10³/µL', _U(**{'10^3/ul': 1, '10^9/l': 1, '/ul': 0.001}),
+            (4, 10), (3.5, 11), ('white blood cell count', 'white blood cells', 'white cell count', 'leukocytes', 'leucocytes', 'wbc')),
+    'hba1c': ('HbA1c', 'average blood sugar over 3 months', '%', _U(**{'%': 1}), (None, 5.6), (None, 6.4),
+              ('hemoglobin a1c', 'haemoglobin a1c', 'glycated hemoglobin', 'glycated haemoglobin', 'hba1c', 'a1c')),
+    'ldl': ('LDL cholesterol', 'the cholesterol that builds up in arteries', 'mmol/L', _U(**{'mmol/l': 1, 'mg/dl': 1 / 38.67}),
+            (None, 3.0), (None, 4.1), ('ldl cholesterol', 'ldl-cholesterol', 'ldl-c', 'ldl')),
+    'apob': ('ApoB', 'particles that carry cholesterol', 'mg/dL', _U(**{'mg/dl': 1, 'g/l': 100}), (None, 90), (None, 120),
+             ('apolipoprotein b', 'apo b', 'apob')),
+    'vitd': ('Vitamin D', 'bones, muscles and immunity', 'ng/mL', _U(**{'ng/ml': 1, 'nmol/l': 1 / 2.496, 'ug/l': 1}), (30, 80), (20, 100),
+             ('vitamin d, 25-hydroxy', '25-hydroxy vitamin d', '25-oh vitamin d', '25(oh)d', 'vitamin d 25-oh', 'vitamin d3', 'vitamin d')),
+    'tsh': ('TSH', 'thyroid signal', 'mIU/L', _U(**{'miu/l': 1, 'uiu/ml': 1, 'mu/l': 1}), (0.4, 4.0), (0.3, 5.0),
+            ('thyroid stimulating hormone', 'tsh')),
+}
+_UNIT_LABEL = {'g/l': 'g/L', 'g/dl': 'g/dL', 'umol/l': 'µmol/L', 'mg/dl': 'mg/dL', 'mmol/l': 'mmol/L', 'mg/l': 'mg/L',
+               'ug/ml': 'µg/mL', 'nmol/l': 'nmol/L', 'fl': 'fL', 'um3': 'µm³', 'u/l': 'U/L', 'iu/l': 'IU/L', 'ukat/l': 'µkat/L',
+               '10^3/ul': '10³/µL', '10^9/l': '10⁹/L', '/ul': '/µL (per mm³)', 'ng/ml': 'ng/mL', 'ug/l': 'µg/L',
+               'miu/l': 'mIU/L', 'uiu/ml': 'µIU/mL', 'mu/l': 'mU/L'}
+PHENO_MARKERS = ('albumin', 'creatinine', 'glucose', 'crp', 'lymph_pct', 'mcv', 'rdw', 'alp', 'wbc')
+# What a value can plausibly be in the canonical unit (to pick a unit when a row has none).
+_PLAUSIBLE = {'albumin': (15, 70), 'creatinine': (20, 1500), 'glucose': (1.5, 40), 'crp': (0, 300), 'lymph_pct': (1, 95),
+              'mcv': (50, 140), 'rdw': (8, 35), 'alp': (5, 2000), 'wbc': (0.3, 200), 'hba1c': (3, 20), 'ldl': (0.2, 15),
+              'apob': (10, 400), 'vitd': (2, 200), 'tsh': (0.001, 200)}
+LAB_LIST = {
+    'core': ['CBC with differential (complete blood count)', 'Comprehensive metabolic panel (CMP)', 'hs-CRP'],
+    'fast': 'Fast about 8 hours before (water is fine).',
+    'optional': ['HbA1c', 'Lipid panel or ApoB', 'Vitamin D', 'TSH'],
+    'why': 'These three standard orders cover the nine markers biological age needs; any lab understands them.',
+}
+
+
+def _unit_key(u):
+    u = (u or '').strip().lower().replace('³', '^3').replace('µ', 'u').replace('μ', 'u').replace(' ', '').replace('×', 'x')
+    u = re.sub(r'^x', '', u)
+    u = re.sub(r'10\*|10e|10\^', '10^', u)
+    u = u.replace('cells/', '/').replace('/cumm', '/ul').replace('/mm3', '/ul').replace('/mm^3', '/ul').replace('/µl', '/ul')
+    u = {'k/ul': '10^3/ul', 'thou/ul': '10^3/ul', 'thousand/ul': '10^3/ul', 'x10^3/ul': '10^3/ul', '10^3/mm3': '10^3/ul', '10^9/l': '10^9/l',
+         'g/l': 'g/l', 'iu/l': 'iu/l', 'ui/l': 'iu/l', 'mu/l': 'mu/l', 'mlu/l': 'miu/l', 'uu/ml': 'uiu/ml', 'mciu/ml': 'uiu/ml',
+         'umol/l': 'umol/l', 'mcmol/l': 'umol/l', 'mcg/ml': 'ug/ml', 'mcg/l': 'ug/l', 'gm/dl': 'g/dl', 'percent': '%'}.get(u, u)
+    return u
+
+
+def blood_convert(marker, value, unit):
+    """(value in the marker's own unit, unit used) or Problem. A missing or unknown unit is picked by plausibility."""
+    m = BLOOD_MARKERS.get(marker)
+    if not m:
+        raise Problem(400, f'Unknown marker {marker!r}. Known: {", ".join(BLOOD_MARKERS)}.')
+    try:
+        v = float(str(value).replace(',', '.'))
+    except (TypeError, ValueError):
+        raise Problem(400, f'{m[0]}: the value must be a number.') from None
+    if not math.isfinite(v) or v < 0:
+        raise Problem(400, f'{m[0]}: the value must be a number of 0 or more.')
+    units, lo_hi = m[3], _PLAUSIBLE[marker]
+    key = _unit_key(unit)
+    if marker == 'hba1c' and key == 'mmol/mol':
+        return round(v * 0.0915 + 2.15, 2), 'mmol/mol'
+    if key in units and lo_hi[0] <= v * units[key] <= lo_hi[1]:
+        return round(v * units[key], 4), key
+    # no unit, or one Health does not know: the first unit that gives a plausible value (canonical first)
+    for k, f in units.items():
+        if lo_hi[0] <= v * f <= lo_hi[1]:
+            return round(v * f, 4), k
+    if key in units:
+        return round(v * units[key], 4), key
+    raise Problem(400, f'{m[0]}: Health does not know the unit {unit!r}; use {m[2]}.')
+
+
+def blood_colour(marker, v):
+    if v is None:
+        return 'grey'
+    g, y = BLOOD_MARKERS[marker][4], BLOOD_MARKERS[marker][5]
+    inside = lambda r: (r[0] is None or v >= r[0]) and (r[1] is None or v <= r[1])
+    return 'green' if inside(g) else 'yellow' if inside(y) else 'red'
+
+
+def _range_text(marker):
+    lo, hi = BLOOD_MARKERS[marker][4]
+    u = BLOOD_MARKERS[marker][2]
+    return f'under {hi:g} {u}' if lo is None else f'{lo:g}–{hi:g} {u}'
+
+
+def _blood_db():
+    c = db()
+    c.executescript('''
+      CREATE TABLE IF NOT EXISTS blood (id INTEGER PRIMARY KEY AUTOINCREMENT, marker TEXT NOT NULL, date TEXT NOT NULL,
+        value REAL NOT NULL, raw TEXT, status TEXT NOT NULL, report TEXT, how TEXT, added_at TEXT);
+      CREATE TABLE IF NOT EXISTS blood_reports (id TEXT PRIMARY KEY, name TEXT, kind TEXT, size INTEGER, added_at TEXT,
+        state TEXT, rows INTEGER);
+    ''')
+    return c
+
+
+def _blood_on():
+    if not switch_on(BLOOD_SWITCH):
+        raise Problem(404, 'Not found.')
+
+
+def birth_date(value=None, clear=False):
+    if clear or value is not None:
+        if not clear:
+            if not isinstance(value, str) or not DATE_RE.match(value):
+                raise Problem(400, 'Birth date must be YYYY-MM-DD.')
+            d = dt.date.fromisoformat(value)
+            if not dt.date(1900, 1, 1) <= d <= dt.date.today():
+                raise Problem(400, 'That birth date is not possible.')
+        _setting('birth_date', value, clear=clear)
+    return _setting('birth_date')
+
+
+def _age_at(birth, on):
+    b, d = dt.date.fromisoformat(birth), dt.date.fromisoformat(on)
+    return (d - b).days / 365.2425
+
+
+def phenoage(vals, age):
+    """Levine PhenoAge. vals in Health's units (albumin g/L, creatinine µmol/L, glucose mmol/L, CRP mg/L, lymphocytes %,
+    MCV fL, RDW %, ALP U/L, WBC 10^3/µL)."""
+    crp = max(vals['crp'], 0.01) / 10          # the model takes ln(CRP in mg/dL)
+    xb = (-19.907 - 0.0336 * vals['albumin'] + 0.0095 * vals['creatinine'] + 0.1953 * vals['glucose']
+          + 0.0954 * math.log(crp) - 0.0120 * vals['lymph_pct'] + 0.0268 * vals['mcv'] + 0.3306 * vals['rdw']
+          + 0.00188 * vals['alp'] + 0.0554 * vals['wbc'] + 0.0804 * age)
+    g = 0.0076927
+    mort = 1 - math.exp(-math.exp(xb) * (math.exp(120 * g) - 1) / g)
+    mort = min(max(mort, 1e-12), 1 - 1e-12)
+    return 141.50225 + math.log(-0.00553 * math.log(1 - mort)) / 0.090165
+
+
+def _saved_rows(c):
+    return [dict(r) for r in c.execute("SELECT * FROM blood WHERE status='saved' ORDER BY date, id")]
+
+
+def biological_age(rows=None):
+    if rows is None:
+        c = _blood_db()
+        try:
+            rows = _saved_rows(c)
+        finally:
+            c.close()
+    birth = birth_date()
+    latest = {}
+    for r in rows:      # date order: the last one wins
+        latest[r['marker']] = r
+    have = [m for m in PHENO_MARKERS if m in latest]
+    missing = [m for m in PHENO_MARKERS if m not in latest]
+    out = {'available': False, 'birth_date': birth, 'needs': [], 'missing': [{'id': m, 'name': BLOOD_MARKERS[m][0]} for m in missing],
+           'method': 'Levine PhenoAge (2018) from albumin, creatinine, fasting glucose, CRP, lymphocyte %, MCV, RDW, ALP and white blood cells'}
+    if not birth:
+        out['needs'].append('birth_date')
+    if missing:
+        out['needs'].append('markers')
+    if out['needs']:
+        names = [x['name'] for x in out['missing']]
+        out['text'] = ('Add your birth date to see your biological age.' if not missing else
+                       'Biological age needs ' + (', '.join(names[:-1]) + ' and ' + names[-1] if len(names) > 1 else names[0]) +
+                       '.' + ('' if birth else ' And your birth date.'))
+        return out
+    date = max(latest[m]['date'] for m in have)
+    oldest = min(latest[m]['date'] for m in have)
+    real = _age_at(birth, date)
+    if real < 18:
+        out['text'] = 'Biological age is only worked out for adults.'
+        return out
+    bio = phenoage({m: latest[m]['value'] for m in PHENO_MARKERS}, real)
+    diff = bio - real
+    out.update(available=True, biological_age=round(bio, 1), real_age=round(real, 1), difference=round(diff, 1),
+               date=date, from_date=oldest,
+               text=f'Biological age {round(bio)} · real age {round(real)} ('
+                    + ('the same' if abs(diff) < 0.5 else f'{abs(diff):.1f} years {"younger" if diff < 0 else "older"}') + ')')
+    return out
+
+
+def blood_info():
+    c = _blood_db()
+    try:
+        saved = _saved_rows(c)
+        check = [dict(r) for r in c.execute("SELECT * FROM blood WHERE status='check' ORDER BY id")]
+        reports = [dict(r) for r in c.execute('SELECT * FROM blood_reports ORDER BY added_at DESC LIMIT 20')]
+    finally:
+        c.close()
+    markers = []
+    for mid, m in BLOOD_MARKERS.items():
+        hist = [{'id': r['id'], 'date': r['date'], 'value': r['value'], 'colour': blood_colour(mid, r['value']), 'raw': r['raw']}
+                for r in saved if r['marker'] == mid]
+        last = hist[-1] if hist else None
+        markers.append({'id': mid, 'name': m[0], 'gloss': m[1], 'unit': m[2], 'core': mid in PHENO_MARKERS,
+                        'usual': _range_text(mid), 'latest': last, 'colour': last['colour'] if last else 'grey', 'history': hist})
+    for r in check:
+        r['name'], r['unit'] = BLOOD_MARKERS[r['marker']][0], BLOOD_MARKERS[r['marker']][2]
+    birth = birth_date()
+    return {'markers': markers, 'biological_age': biological_age(saved), 'birth_date': birth,
+            'to_check': check, 'reports': reports, 'lab_list': LAB_LIST, 'has_results': bool(saved),
+            'units': {k: [{'id': u, 'label': _UNIT_LABEL.get(u, u)} for u in v[3]] for k, v in BLOOD_MARKERS.items()}}
+
+
+def _row_in(r, how='hand'):
+    if not isinstance(r, dict):
+        raise Problem(400, 'Each result is an object with marker, value, unit and date.')
+    marker = str(r.get('marker') or '').strip().lower()
+    marker = _MARKER_BY_NAME.get(marker, marker)
+    value, used = blood_convert(marker, r.get('value'), r.get('unit'))
+    lo, hi = _PLAUSIBLE[marker]
+    if not lo * 0.2 <= value <= hi * 3:
+        raise Problem(400, f'{BLOOD_MARKERS[marker][0]}: {r.get("value")} {r.get("unit") or ""} is not a possible value; check the number and unit.')
+    date = r.get('date') or dt.date.today().isoformat()
+    if not isinstance(date, str) or not DATE_RE.match(date):
+        raise Problem(400, 'Date must be YYYY-MM-DD.')
+    if date > dt.date.today().isoformat():
+        raise Problem(400, 'The test date is in the future.')
+    raw = f'{r.get("value")} {r.get("unit") or ""}'.strip()[:60]
+    return {'marker': marker, 'date': date, 'value': value, 'raw': raw, 'how': how}
+
+
+def blood_add(body, status='saved', how='hand'):
+    """Rows straight in (the owner typed them: saved) or as rows to check (read from a report or by the agent)."""
+    _blood_on()
+    rows = body.get('rows')
+    if rows is None and 'marker' in body:
+        rows = [body]
+    if not isinstance(rows, list) or not rows or len(rows) > 100:
+        raise Problem(400, 'Give one to 100 results (rows: marker, value, unit, date).')
+    report = body.get('report')
+    if report is not None and not (isinstance(report, str) and BLOOD_ID_RE.match(report)):
+        raise Problem(400, 'Unknown report.')
+    clean = [_row_in(r, how) for r in rows]
+    now = _iso()
+    with LOCK:
+        c = _blood_db()
+        try:
+            with c:
+                for r in clean:
+                    if status == 'saved':      # one value per marker and test date: a new one replaces it
+                        c.execute("DELETE FROM blood WHERE status='saved' AND marker=? AND date=?", (r['marker'], r['date']))
+                    c.execute('INSERT INTO blood (marker, date, value, raw, status, report, how, added_at) VALUES (?,?,?,?,?,?,?,?)',
+                              (r['marker'], r['date'], r['value'], r['raw'], status, report, how, now))
+                if report:
+                    c.execute("UPDATE blood_reports SET state='read', rows=COALESCE(rows,0)+? WHERE id=?", (len(clean), report))
+        finally:
+            c.close()
+    return {'ok': True, 'added': len(clean), 'status': status, 'blood': blood_info()}
+
+
+def blood_check(body):
+    """The owner's answer to the rows to check: `save` (edited rows with their ids) become results, `drop` ids go."""
+    _blood_on()
+    save, drop = body.get('save') or [], body.get('drop') or []
+    if not isinstance(save, list) or not isinstance(drop, list):
+        raise Problem(400, 'save and drop are lists.')
+    clean = []
+    for r in save:
+        if not isinstance(r, dict) or not isinstance(r.get('id'), int):
+            raise Problem(400, 'Each saved row needs its id.')
+        clean.append((r['id'], _row_in(r, r.get('how') or 'report')))
+    with LOCK:
+        c = _blood_db()
+        try:
+            with c:
+                for i, r in clean:
+                    old = c.execute("SELECT how, report FROM blood WHERE id=? AND status='check'", (i,)).fetchone()
+                    if not old:
+                        raise Problem(404, 'That row is gone; open Blood again.')
+                    c.execute("DELETE FROM blood WHERE status='saved' AND marker=? AND date=?", (r['marker'], r['date']))
+                    c.execute("UPDATE blood SET marker=?, date=?, value=?, raw=?, status='saved', added_at=? WHERE id=?",
+                              (r['marker'], r['date'], r['value'], r['raw'], _iso(), i))
+                for i in drop:
+                    if isinstance(i, int):
+                        c.execute("DELETE FROM blood WHERE id=? AND status='check'", (i,))
+        finally:
+            c.close()
+    return {'ok': True, 'saved': len(clean), 'blood': blood_info()}
+
+
+def blood_delete(body):
+    _blood_on()
+    with LOCK:
+        c = _blood_db()
+        try:
+            with c:
+                if isinstance(body.get('id'), int):
+                    n = c.execute('DELETE FROM blood WHERE id=?', (body['id'],)).rowcount
+                elif isinstance(body.get('report'), str) and BLOOD_ID_RE.match(body['report']):
+                    c.execute("DELETE FROM blood WHERE report=? AND status='check'", (body['report'],))
+                    n = c.execute('DELETE FROM blood_reports WHERE id=?', (body['report'],)).rowcount
+                    for p in (DATA / 'blood').glob(body['report'] + '.*'):
+                        p.unlink()
+                else:
+                    raise Problem(400, 'Give id (a result) or report.')
+        finally:
+            c.close()
+    if not n:
+        raise Problem(404, 'Already gone.')
+    return {'ok': True, 'blood': blood_info()}
+
+
+def set_birth(body):
+    _blood_on()
+    birth_date(body.get('birth_date'), clear=body.get('birth_date') in (None, ''))
+    return {'ok': True, 'blood': blood_info()}
+
+
+# ---- reading a report: text (pasted or a PDF's text layer) ----
+_MARKER_BY_NAME = {}
+_ALIASES = []
+for _mid, _m in BLOOD_MARKERS.items():
+    _MARKER_BY_NAME[_m[0].lower()] = _mid
+    for _a in _m[6]:
+        _ALIASES.append((_a, _mid))
+        _MARKER_BY_NAME.setdefault(_a, _mid)
+_ALIASES.sort(key=lambda x: -len(x[0]))
+_ALIAS_RE = re.compile(r'(?<![a-z0-9])(' + '|'.join(re.escape(a) for a, _ in _ALIASES) + r')(?![a-z0-9])', re.I)
+_NUM_RE = re.compile(r'(?<![\d.])([<>≤≥]=?\s*)?(\d+(?:[.,]\d+)?)(?![\d])(?!\s*-\s*\d)(?!-)')
+_UNIT_RE = re.compile(r'\s*((?:x\s*)?10\s*[\^*e]?\s*[39³]\s*/\s*[uµμ]?l|k/[uµμ]l|thousand/[uµμ]l|thou/[uµμ]l|cells/[uµμ]l|/[uµμ]l|/mm3|/cumm|'
+                      r'mg/dl|mg/l|g/dl|g/l|mmol/mol|mmol/l|[uµμ]mol/l|mcmol/l|nmol/l|ng/ml|[uµμ]g/l|mcg/l|[uµμ]g/ml|'
+                      r'[uµμ]iu/ml|miu/l|mu/l|iu/l|u/l|[uµμ]kat/l|fl|%)', re.I)
+_EXCLUDE = re.compile(r'microalbumin|albumin\s*/\s*globulin|a/g ratio|creatine kinase|urine|absolute|abs\b|#|lymphocytes?\s*\(abs|'
+                      r'rdw-sd|rdw sd|non-hdl|hdl|\bratio\b|estimated|egfr|vldl', re.I)
+_MONTHS = {m: i + 1 for i, m in enumerate(['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'])}
+_DATE_PATS = [
+    (re.compile(r'\b(20\d\d|19\d\d)-(\d{1,2})-(\d{1,2})\b'), lambda g: (g[0], g[1], g[2])),
+    (re.compile(r'\b(\d{1,2})/(\d{1,2})/(20\d\d|19\d\d)\b'), lambda g: (g[2], g[0], g[1]) if int(g[0]) <= 12 else (g[2], g[1], g[0])),
+    (re.compile(r'\b(\d{1,2})\.(\d{1,2})\.(20\d\d|19\d\d)\b'), lambda g: (g[2], g[1], g[0])),
+    (re.compile(r'\b(\d{1,2})\s+([A-Za-z]{3})[a-z]*\.?,?\s+(20\d\d|19\d\d)\b'), lambda g: (g[2], _MONTHS.get(g[1].lower()), g[0])),
+    (re.compile(r'\b([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(20\d\d|19\d\d)\b'), lambda g: (g[2], _MONTHS.get(g[0].lower()), g[1])),
+]
+_DATE_HINT = re.compile(r'collect|drawn|specimen|sample|test date|date of test|taken|received|reported|date', re.I)
+
+
+def _dates_in(line):
+    out = []
+    for pat, order in _DATE_PATS:
+        for m in pat.finditer(line):
+            try:
+                y, mo, d = order(m.groups())
+                out.append(dt.date(int(y), int(mo), int(d)).isoformat())
+            except (TypeError, ValueError):
+                pass
+    return [d for d in out if d <= dt.date.today().isoformat()]
+
+
+def report_date(text):
+    lines = text.splitlines()
+    for hint in (re.compile(r'collect|drawn|specimen|sample|test date|date of test|taken', re.I), _DATE_HINT):
+        for i, line in enumerate(lines):
+            if hint.search(line) and not re.search(r'birth|dob|d\.o\.b', line, re.I):
+                ds = _dates_in(line) or (_dates_in(lines[i + 1]) if i + 1 < len(lines) else [])
+                if ds:
+                    return ds[0]
+    for line in lines:
+        if not re.search(r'birth|dob|d\.o\.b', line, re.I):
+            ds = _dates_in(line)
+            if ds:
+                return ds[0]
+    return None
+
+
+def parse_report_text(text):
+    """Rows {marker, value, unit, date} found in lab report text; one per marker (the first)."""
+    date = report_date(text) or dt.date.today().isoformat()
+    rows, seen = [], set()
+    for line in text.splitlines():
+        line = line.replace('\u00a0', ' ').strip()
+        m = _ALIAS_RE.search(line)
+        if not m or _EXCLUDE.search(line):
+            continue
+        mid = _MARKER_BY_NAME[m.group(1).lower()]
+        if mid in seen:
+            continue
+        rest = line[m.end():]
+        n = _NUM_RE.search(rest)
+        if not n:
+            continue
+        value = float(n.group(2).replace(',', '.'))
+        um = _UNIT_RE.match(rest[n.end():])
+        unit = um.group(1) if um else ''
+        if not unit:      # a unit column before the value ("Albumin  g/dL  4.5") or after a flag ("4.5 H g/dL")
+            um2 = _UNIT_RE.search(rest[n.end():n.end() + 12]) or _UNIT_RE.search(rest[:n.start()])
+            unit = um2.group(1) if um2 else ''
+        if mid == 'lymph_pct' and unit and unit != '%':
+            continue      # the absolute lymphocyte count, not the share
+        if mid == 'lymph_pct' and not unit and not 5 <= value <= 80:
+            continue
+        try:
+            blood_convert(mid, value, unit)
+        except Problem:
+            continue
+        seen.add(mid)
+        rows.append({'marker': mid, 'name': BLOOD_MARKERS[mid][0], 'value': value, 'unit': unit, 'date': date})
+    return rows
+
+
+# ---- reading a report: a PDF's text layer (stdlib only; scanned PDFs have none) ----
+_PDF_STREAM = re.compile(rb'<<(.*?)>>\s*stream\r?\n', re.S)
+
+
+def _pdf_streams(data):
+    """(dict bytes, decoded bytes) for every stream."""
+    out = []
+    for m in _PDF_STREAM.finditer(data):
+        d, start = m.group(1), m.end()
+        end = data.find(b'endstream', start)
+        if end < 0:
+            continue
+        raw = data[start:end].rstrip(b'\r\n')
+        if b'FlateDecode' in d:
+            try:
+                raw = zlib.decompressobj().decompress(raw)
+            except zlib.error:
+                continue
+        elif b'/Filter' in d:
+            continue
+        out.append((d, raw))
+    return out
+
+
+def _cmap(raw):
+    """A ToUnicode CMap: code bytes (hex) -> text."""
+    t = raw.decode('latin-1', 'replace')
+    m = {}
+    u = lambda h: bytes.fromhex(h).decode('utf-16-be', 'replace') if len(h) % 4 == 0 else chr(int(h, 16))
+    for block in re.findall(r'beginbfchar(.*?)endbfchar', t, re.S):
+        for a, b in re.findall(r'<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>', block):
+            m[a.upper()] = u(b)
+    for block in re.findall(r'beginbfrange(.*?)endbfrange', t, re.S):
+        for a, b, c in re.findall(r'<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(<[0-9A-Fa-f]+>|\[[^\]]*\])', block):
+            lo, hi, w = int(a, 16), int(b, 16), len(a)
+            if hi - lo > 5000:
+                continue
+            if c.startswith('['):
+                for i, h in enumerate(re.findall(r'<([0-9A-Fa-f]+)>', c)):
+                    m[format(lo + i, f'0{w}X')] = u(h)
+            else:
+                base = int(c[1:-1], 16)
+                for i in range(hi - lo + 1):
+                    m[format(lo + i, f'0{w}X')] = chr(base + i) if base + i < 0x110000 else ''
+    return m
+
+
+_PDF_TOK = re.compile(rb'\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]*>|\[|\]|/[^\s/\[\]()<>]+|-?\d*\.?\d+|[A-Za-z\'"*]+', re.S)
+
+
+def _pdf_literal(tok):
+    s, out, i = tok[1:-1], bytearray(), 0
+    esc = {b'n': 10, b'r': 13, b't': 9, b'b': 8, b'f': 12, b'(': 40, b')': 41, b'\\': 92}
+    while i < len(s):
+        ch = s[i:i + 1]
+        if ch == b'\\' and i + 1 < len(s):
+            nx = s[i + 1:i + 2]
+            if nx in esc:
+                out.append(esc[nx]); i += 2; continue
+            oc = re.match(rb'[0-7]{1,3}', s[i + 1:i + 4])
+            if oc:
+                out.append(int(oc.group(), 8) & 255); i += 1 + len(oc.group()); continue
+            i += 2; continue
+        out += ch; i += 1
+    return bytes(out)
+
+
+def pdf_text(data):
+    """The text layer of a PDF, one line per text line, as well as stdlib can: Flate streams, simple and
+    ToUnicode-mapped (Identity-H) fonts. Empty for a scanned PDF."""
+    if not data.startswith(b'%PDF'):
+        return ''
+    objs = {int(m.group(1)): m.start() for m in re.finditer(rb'(\d+)\s+0\s+obj\b', data)}
+    streams = _pdf_streams(data)
+    # font object -> its ToUnicode map; font resource name -> font object
+    by_obj = {}
+    for num, pos in objs.items():
+        head = data[pos:pos + 2000]
+        tu = re.search(rb'/ToUnicode\s+(\d+)\s+0\s+R', head.split(b'endobj')[0])
+        if tu and int(tu.group(1)) in objs:
+            s = _pdf_streams(data[objs[int(tu.group(1))]:objs[int(tu.group(1))] + 400000])
+            if s:
+                by_obj[num] = _cmap(s[0][1])
+    names = {}
+    for fd in re.findall(rb'/Font\s*<<(.*?)>>', data, re.S):
+        for n, o in re.findall(rb'/([^\s/<>]+)\s+(\d+)\s+0\s+R', fd):
+            names[n.decode('latin-1')] = int(o)
+    for d, raw in streams:
+        if b'/Font' in d or b'/XRef' in d:
+            continue
+        for fd in re.findall(rb'/Font\s*<<(.*?)>>', raw, re.S):
+            for n, o in re.findall(rb'/([^\s/<>]+)\s+(\d+)\s+0\s+R', fd):
+                names[n.decode('latin-1')] = int(o)
+    lines = []
+    for d, raw in streams:
+        if b'BT' not in raw or (b'Tj' not in raw and b'TJ' not in raw):
+            continue
+        font, cur, arr, stack, last_y = None, [], None, [], None
+
+        def text_of(tok):
+            if tok.startswith(b'('):
+                b = _pdf_literal(tok)
+                cm = by_obj.get(names.get(font))
+                if cm and any(len(k) == 4 for k in cm):
+                    h = b.hex().upper()
+                    return ''.join(cm.get(h[i:i + 4], '') for i in range(0, len(h), 4))
+                if cm:
+                    return ''.join(cm.get(format(x, '02X'), chr(x)) for x in b)
+                return b.decode('latin-1')
+            h = re.sub(rb'\s', b'', tok[1:-1]).decode().upper()
+            cm = by_obj.get(names.get(font))
+            if cm:
+                w = 4 if any(len(k) == 4 for k in cm) else 2
+                return ''.join(cm.get(h[i:i + w], '') for i in range(0, len(h), w))
+            try:
+                return bytes.fromhex(h).decode('latin-1')
+            except ValueError:
+                return ''
+
+        def newline():
+            if cur and ''.join(cur).strip():
+                lines.append(''.join(cur))
+            cur.clear()
+
+        for tok in _PDF_TOK.findall(raw):
+            if tok == b'[':
+                arr = []
+            elif tok == b']':
+                stack.append(arr if arr is not None else [])
+                arr = None
+            elif arr is not None:
+                arr.append(tok)
+            elif tok in (b'Tj', b"'", b'"'):
+                if tok != b'Tj':
+                    newline()
+                if stack and isinstance(stack[-1], bytes):
+                    cur.append(text_of(stack[-1]))
+                stack = []
+            elif tok == b'TJ':
+                for t in (stack[-1] if stack and isinstance(stack[-1], list) else []):
+                    if t[:1] in (b'(', b'<'):
+                        cur.append(text_of(t))
+                    else:
+                        try:
+                            if float(t) < -180:
+                                cur.append(' ')
+                        except ValueError:
+                            pass
+                stack = []
+            elif tok == b'Tf':
+                if len(stack) >= 2 and isinstance(stack[-2], bytes) and stack[-2].startswith(b'/'):
+                    font = stack[-2][1:].decode('latin-1')
+                stack = []
+            elif tok in (b'Td', b'TD', b'Tm'):
+                try:
+                    y = float(stack[-1])
+                    x = float(stack[-2])
+                except (IndexError, ValueError, TypeError):
+                    y = x = None
+                if tok == b'Tm':
+                    if last_y is None or y is None or abs(y - last_y) > 1:
+                        newline()
+                    elif cur:
+                        cur.append(' ')
+                    last_y = y
+                elif y is not None and abs(y) > 1:
+                    newline()
+                stack = []      # a same-line Td is a glyph nudge (kerning); words carry their own spaces
+            elif tok in (b'T*', b'ET'):
+                if tok == b'T*':
+                    newline()
+                stack = []
+            elif tok == b'BT':
+                stack = []
+            elif re.match(rb'^[A-Za-z]', tok) and not tok.startswith(b'/'):
+                stack = []
+            else:
+                stack.append(tok)
+        newline()
+    return '\n'.join(re.sub(r'[ \t]+', ' ', l).strip() for l in lines)
+
+
+def _report_path(rid):
+    for p in (DATA / 'blood').glob(rid + '.*'):
+        return p
+    return None
+
+
+def blood_upload(read, size, kind, name):
+    """A lab report as it is (PDF or photo): kept on the box; a PDF's text is read now, a photo waits for the agent."""
+    _blood_on()
+    ext = BLOOD_TYPES.get(kind)
+    if not ext:
+        raise Problem(415, 'Send a PDF or a photo (JPEG, PNG, HEIC or WebP).')
+    if not 0 < size <= MAX_BLOOD_BYTES:
+        raise Problem(413, f'That file is too big ({MAX_BLOOD_BYTES // (1024 * 1024)} MB at most).')
+    data = read(size)
+    if len(data) != size:
+        raise Problem(400, 'The file did not arrive whole; try again.')
+    rid = os.urandom(8).hex()
+    folder = DATA / 'blood'
+    folder.mkdir(parents=True, exist_ok=True)
+    os.chmod(folder, 0o700)
+    path = folder / f'{rid}.{ext}'
+    path.write_bytes(data)
+    os.chmod(path, 0o600)
+    rows = []
+    if ext == 'pdf':
+        try:
+            rows = parse_report_text(pdf_text(data))
+        except Exception:      # a PDF Health cannot read is the agent's job, never an error for the owner
+            rows = []
+    clean_name = re.sub(r'[\x00-\x1f/\\]', '', name or '')[:120] or f'report.{ext}'
+    state = 'read' if rows else 'needs_reading'
+    with LOCK:
+        c = _blood_db()
+        try:
+            with c:
+                c.execute('INSERT INTO blood_reports (id, name, kind, size, added_at, state, rows) VALUES (?,?,?,?,?,?,0)',
+                          (rid, clean_name, ext, size, _iso(), state))
+        finally:
+            c.close()
+    if rows:
+        blood_add({'rows': rows, 'report': rid}, status='check', how='report')
+    return {'ok': True, 'report': rid, 'found': len(rows), 'needs_reading': not rows, 'blood': blood_info()}
+
+
+def blood_text(body):
+    """Pasted report text: read here, the rows land as rows to check."""
+    _blood_on()
+    text = body.get('text')
+    if not isinstance(text, str) or not text.strip():
+        raise Problem(400, 'Paste the report text.')
+    rows = parse_report_text(text[:200000])
+    if rows:
+        blood_add({'rows': rows}, status='check', how='text')
+    return {'ok': True, 'found': len(rows), 'blood': blood_info()}
+
+
+def blood_report_for_agent(a):
+    """One report for the agent to read (the newest waiting one by default): a PDF's text, or the photo itself."""
+    _blood_on()
+    c = _blood_db()
+    try:
+        rid = a.get('report')
+        r = (c.execute('SELECT * FROM blood_reports WHERE id=?', (rid,)).fetchone() if rid else
+             c.execute("SELECT * FROM blood_reports ORDER BY state='needs_reading' DESC, added_at DESC LIMIT 1").fetchone())
+    finally:
+        c.close()
+    if not r:
+        return {'report': None, 'text': 'No lab report in Health yet. The owner drops one in the Blood card.'}
+    r = dict(r)
+    p = _report_path(r['id'])
+    out = {'report': r, 'markers': {k: {'name': v[0], 'unit': v[2], 'units': list(v[3])} for k, v in BLOOD_MARKERS.items()},
+           'next': 'Read marker name, value, unit and the test (collection) date, then call health_blood_add with report '
+                   'set to this id. The owner checks the rows in Health before they count.'}
+    if not p:
+        out['text'] = 'The file is gone.'
+    elif r['kind'] == 'pdf':
+        out['pdf_text'] = pdf_text(p.read_bytes())[:60000] or None
+        if not out['pdf_text']:
+            out['text'] = 'This PDF has no text layer (a scan). Ask the owner for a photo of the page instead.'
+    elif p.stat().st_size <= 5 * 1024 * 1024 and r['kind'] in ('jpg', 'png', 'webp', 'gif'):
+        import base64
+        out['_image'] = {'data': base64.b64encode(p.read_bytes()).decode(), 'mimeType': 'image/' + ('jpeg' if r['kind'] == 'jpg' else r['kind'])}
+    else:
+        out['text'] = f'The photo is {r["kind"]}; ask the owner for a JPEG or PNG (5 MB at most) to read it.'
+    return out
+
+
+BLOOD_TOOLS = [
+    {'name': 'health_blood_results', 'description': "The owner's blood test results in Health: every marker (albumin, creatinine, fasting glucose, CRP, lymphocyte %, MCV, RDW, ALP, white blood cells, plus HbA1c, LDL, ApoB, vitamin D, TSH) with a one-line plain explanation, its unit, the usual healthy range, the latest value and colour (green usual range, yellow borderline, red outside, grey no data) and its history by test date; rows still waiting for the owner to check (`to_check`), the reports dropped in, the biological age and `lab_list` (what to ask the lab for). Plain wording only, never a diagnosis.",
+     'inputSchema': {'type': 'object', 'properties': {}, 'additionalProperties': False}, 'annotations': RO},
+    {'name': 'health_biological_age', 'description': "The owner's biological age (Levine PhenoAge) from their latest blood results and real age: biological_age, real_age, difference (negative = younger) and text like 'Biological age 33 · real age 40 (7.0 years younger)'. When markers or the birth date are missing it names them (`missing`, `needs`) instead of guessing; then suggest `lab_list` from health_blood_lab_list.",
+     'inputSchema': {'type': 'object', 'properties': {}, 'additionalProperties': False}, 'annotations': RO},
+    {'name': 'health_blood_lab_list', 'description': "What blood test to ask any lab for: the three standard orders that cover biological age (CBC with differential, comprehensive metabolic panel, hs-CRP), fasting about 8 hours, and the optional extras (HbA1c, lipid panel or ApoB, vitamin D, TSH). Use for 'what blood test should I get'.",
+     'inputSchema': {'type': 'object', 'properties': {}, 'additionalProperties': False}, 'annotations': RO},
+    {'name': 'health_blood_report', 'description': "A lab report the owner dropped into Health, for you to read: by default the newest one still waiting to be read (or pass report=<id>). Returns the PDF's text (`pdf_text`) or the photo itself as an image, plus the markers Health knows and their units. Read every marker's value, unit and the collection date, then call health_blood_add with report=<id>.",
+     'inputSchema': {'type': 'object', 'properties': {'report': {'type': 'string', 'description': 'report id (default: the newest waiting one)'}}, 'additionalProperties': False}, 'annotations': RO},
+    {'name': 'health_blood_add', 'description': "Add blood test results you read from a lab report (or the owner told you): rows of {marker, value, unit, date}. marker is a Health id (albumin, creatinine, glucose, crp, lymph_pct, mcv, rdw, alp, wbc, hba1c, ldl, apob, vitd, tsh) or its name; unit as printed on the report (Health converts g/dL, mg/dL, mmol/L, µmol/L, /mm3 and so on); date is the test date YYYY-MM-DD. They land as rows to check: tell the owner to open Health's Blood card and tap Save. Only when the owner asked.",
+     'inputSchema': {'type': 'object', 'properties': {'rows': {'type': 'array', 'items': {'type': 'object', 'properties': {
+         'marker': {'type': 'string'}, 'value': {'type': 'number'}, 'unit': {'type': 'string'}, 'date': {'type': 'string'}},
+         'required': ['marker', 'value'], 'additionalProperties': False}},
+         'report': {'type': 'string', 'description': 'the report id from health_blood_report, when read from one'}},
+         'required': ['rows'], 'additionalProperties': False},
+     'annotations': {'readOnlyHint': False, 'destructiveHint': False}},
+]
+
+
+def blood_call(name, a):
+    _blood_on()
+    if name == 'health_blood_results':
+        return blood_info()
+    if name == 'health_biological_age':
+        return biological_age()
+    if name == 'health_blood_lab_list':
+        return LAB_LIST
+    if name == 'health_blood_report':
+        return blood_report_for_agent(a)
+    if name == 'health_blood_add':
+        out = blood_add(a, status='check', how='agent')
+        return {'ok': True, 'added': out['added'], 'to_check': len(out['blood']['to_check']),
+                'next': 'The owner checks these in Health (Blood) and taps Save before they count.'}
+    raise KeyError(name)
 
 
 # ---------------- HTTP ----------------
@@ -2040,6 +2777,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, logged_day(query))
             if path == '/api/import/apple-health':
                 return self.send(200, apple_import_info())
+            if path == '/api/blood':
+                _blood_on()
+                return self.send(200, blood_info())
+            if path == '/api/blood/file':
+                _blood_on()
+                rid = query.get('report', '')
+                p = _report_path(rid) if BLOOD_ID_RE.match(rid) else None
+                if not p:
+                    raise Problem(404, 'Not found.')
+                kind = next((k for k, e in BLOOD_TYPES.items() if e == p.suffix[1:]), 'application/octet-stream')
+                return self.send(200, p.read_bytes(), kind)
             if path == '/openapi.json':
                 return self.send(200, (ROOT / 'openapi.json').read_bytes())
             name = 'index.html' if path == '/' else path[1:]
@@ -2073,7 +2821,26 @@ class Handler(BaseHTTPRequestHandler):
                 except Problem:
                     self.close_connection = True      # the unread body must not be taken for the next request
                     raise
-            b = self.body()
+            if path == '/api/blood/upload':
+                size = int(self.headers.get('Content-Length', '0') or 0)
+                kind = (self.headers.get('Content-Type') or '').split(';')[0].strip().lower()
+                name = parse_qs(urlsplit(self.path).query).get('name', [''])[0]
+                try:
+                    return self.send(200, blood_upload(self.rfile.read, size, kind, name))
+                except Problem:
+                    self.close_connection = True
+                    raise
+            b = self.body(MAX_IMPORT_BYTES if path == '/api/blood/text' else 65536)
+            if path == '/api/blood':
+                return self.send(200, blood_add(b))
+            if path == '/api/blood/check':
+                return self.send(200, blood_check(b))
+            if path == '/api/blood/text':
+                return self.send(200, blood_text(b))
+            if path == '/api/blood/delete':
+                return self.send(200, blood_delete(b))
+            if path == '/api/blood/birth':
+                return self.send(200, set_birth(b))
             if path == '/api/log':
                 return self.send(200, log_day(b))
             if path == '/api/log/delete':
@@ -2125,6 +2892,10 @@ SWITCHES = [
      'description': "The Health card in the morning report adds an Activity tile for yesterday (strain vs that day's "
                     "recovery target: did you hit it) and an Activity row in the 7-day strip. Today is never shown.",
      'default': False, 'issues': ['humanitylabs-org/wizard-health#5']},
+    {'id': 'blood-results', 'name': 'Blood results',
+     'description': 'A Blood area in Health: drop in a lab report (PDF or photo) or type a value, see your biological age '
+                    '(PhenoAge) next to your real age and each marker over time, and a "What to ask the lab for" list.',
+     'default': False, 'issues': ['humanitylabs-org/wizard-health#22']},
 ]
 _SW_CONTRACT = 'wizard.app-switches/1'
 _SW_ROUTE = _sw_re.compile(r'(?:/[a-z0-9][a-z0-9-]{0,62})?/api/switches/?')

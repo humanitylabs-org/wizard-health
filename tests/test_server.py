@@ -1570,3 +1570,165 @@ class ManualLogTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class BloodTest(unittest.TestCase):
+    """#22 (switch blood-results): lab results in Health. A PDF's text layer and pasted text are read here, a photo waits
+    for the agent; read rows count only once the owner saved them; units line up; PhenoAge from the nine markers; MCP."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(ROOT / 'app'))
+        import server
+        cls.S = S = importlib.reload(server)
+        cls.saved = (S.GRANTS_FILE, S.ENV_SOURCES, S.DATA, S.KNOWN, S.switch_on)
+        cls.tmp = Path(tempfile.mkdtemp())
+        cls.app = serve(S.Handler)
+        cls.port = cls.app.server_address[1]
+        S.TRUSTED_HOSTS.add(f'127.0.0.1:{cls.port}')
+
+    @classmethod
+    def tearDownClass(cls):
+        S = cls.S
+        S.GRANTS_FILE, S.ENV_SOURCES, S.DATA, S.KNOWN, S.switch_on = cls.saved
+        cls.app.shutdown()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        S = self.S
+        S.DATA = self.tmp / ('data-' + self._testMethodName)
+        S.GRANTS_FILE, S.ENV_SOURCES = '/nonexistent', []
+        S.KNOWN = [dict(k, base='http://127.0.0.1:9') for k in self.saved[3]]
+        self.on = True
+        S.switch_on = lambda i: self.on if i == 'blood-results' else False
+
+    def get(self, path):
+        code, b = http(self.port, 'GET', path)
+        return code, json.loads(b)
+
+    def post(self, path, body):
+        code, b = http(self.port, 'POST', path, body)
+        return code, json.loads(b)
+
+    def mcp(self, name, args=None):
+        code, b = http(self.port, 'POST', '/mcp', {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': args or {}}})
+        return json.loads(b)
+
+    def upload(self, data, kind, name):
+        return http(self.port, 'POST', '/api/blood/upload?name=' + name, data, {'Content-Type': kind})
+
+    def test_switch_off_changes_nothing(self):
+        self.on = False
+        self.assertEqual(http(self.port, 'GET', '/api/blood')[0], 404)
+        self.assertEqual(self.post('/api/blood', {'marker': 'albumin', 'value': 44})[0], 404)
+        self.assertEqual(self.upload(b'%PDF-1.4', 'application/pdf', 'x.pdf')[0], 404)
+        _, b = http(self.port, 'POST', '/mcp', {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
+        self.assertFalse([t for t in json.loads(b)['result']['tools'] if 'blood' in t['name'] or 'biological' in t['name']])
+        self.assertIn('error', self.mcp('health_biological_age'))
+
+    def test_pdf_report_read_checked_then_saved(self):
+        pdf = (ROOT / 'tests/fixtures/lab-report.pdf').read_bytes()      # Chrome's print of lab-report.html (CID fonts)
+        code, b = self.upload(pdf, 'application/pdf', 'lab.pdf')
+        self.assertEqual(code, 200, b)
+        r = json.loads(b)
+        self.assertEqual(r['found'], 9)
+        rows = {x['marker']: x for x in r['blood']['to_check']}
+        self.assertEqual(set(rows), set(self.S.PHENO_MARKERS))
+        self.assertEqual({x['date'] for x in rows.values()}, {'2026-03-14'})     # collection date, not birth or report date
+        self.assertEqual(rows['lymph_pct']['value'], 34)                            # the share, not the absolute count
+        self.assertEqual(rows['wbc']['value'], 5.6)
+        self.assertFalse(r['blood']['has_results'])                                # nothing counts before Save
+        self.assertFalse(self.get('/api/blood')[1]['biological_age']['available'])
+        save = [dict(id=x['id'], marker=x['marker'], value=x['value'], unit=x['unit'], date=x['date']) for x in rows.values()]
+        save[0]['value'] = save[0]['value']        # the owner may edit; here unchanged
+        code, r = self.post('/api/blood/check', {'save': save, 'drop': []})
+        self.assertEqual(code, 200, r)
+        self.assertEqual(r['saved'], 9)
+        self.assertEqual(r['blood']['to_check'], [])
+        a = r['blood']['biological_age']
+        self.assertEqual(a['needs'], ['birth_date'])
+        _, r = self.post('/api/blood/birth', {'birth_date': '1986-04-12'})
+        a = r['blood']['biological_age']
+        self.assertTrue(a['available'])
+        self.assertAlmostEqual(a['biological_age'], 30.8, places=1)
+        self.assertEqual(a['real_age'], 39.9)
+        self.assertIn('Biological age 31 · real age 40', a['text'])
+
+    def test_phenoage_reference(self):
+        # Levine 2018 published coefficients; a healthy 40-year-old reads about ten years younger
+        v = dict(albumin=45, creatinine=80, glucose=5.0, crp=0.5, lymph_pct=30, mcv=90, rdw=12.5, alp=60, wbc=5.5)
+        self.assertAlmostEqual(self.S.phenoage(v, 40), 29.9, places=1)
+        self.assertGreater(self.S.phenoage(dict(v, rdw=15.5, crp=8, glucose=7.2), 40), 45)     # worse markers read older
+
+    def test_units_line_up(self):
+        conv = self.S.blood_convert
+        self.assertEqual(conv('albumin', 4.4, 'g/dL')[0], 44)
+        self.assertAlmostEqual(conv('glucose', 90, 'mg/dL')[0], 4.995, places=2)
+        self.assertAlmostEqual(conv('creatinine', 0.8, 'mg/dL')[0], 70.7, places=1)
+        self.assertEqual(conv('crp', 0.3, 'mg/dL')[0], 3)
+        self.assertEqual(conv('wbc', 6200, '/mm3')[0], 6.2)
+        self.assertEqual(conv('wbc', 6.2, 'x10^9/L')[0], 6.2)
+        self.assertEqual(conv('wbc', 6.2, 'K/uL')[0], 6.2)
+        self.assertEqual(conv('albumin', 44, '')[0], 44)           # no unit: picked by what is plausible
+        self.assertEqual(conv('albumin', 4.4, '')[0], 44)
+        self.post('/api/blood', {'rows': [{'marker': 'glucose', 'value': 99, 'unit': 'mg/dL', 'date': '2025-03-01'},
+                                          {'marker': 'glucose', 'value': 4.9, 'unit': 'mmol/L', 'date': '2026-03-14'}]})
+        g = next(m for m in self.get('/api/blood')[1]['markers'] if m['id'] == 'glucose')
+        self.assertEqual([round(x['value'], 1) for x in g['history']], [5.5, 4.9])
+        self.assertEqual(g['colour'], 'green')
+        self.assertEqual(g['history'][0]['colour'], 'green')
+        code, r = self.post('/api/blood', {'marker': 'glucose', 'value': 4000, 'unit': 'mg/dL'})
+        self.assertEqual(code, 400)
+
+    def test_missing_markers_named_and_lab_list(self):
+        _, r = self.post('/api/blood', {'rows': [{'marker': 'albumin', 'value': 44, 'unit': 'g/L'}, {'marker': 'mcv', 'value': 90, 'unit': 'fL'}]})
+        a = r['blood']['biological_age']
+        self.assertFalse(a['available'])
+        self.assertEqual(len(a['missing']), 7)
+        self.assertIn('CRP', a['text'])
+        self.assertNotIn('biological_age', a)                       # never guessed
+        lab = self.mcp('health_blood_lab_list')['result']['structuredContent']
+        self.assertEqual(lab['core'][:3], ['CBC with differential (complete blood count)', 'Comprehensive metabolic panel (CMP)', 'hs-CRP'])
+        self.assertIn('8 hours', lab['fast'])
+        self.assertEqual(lab['optional'], ['HbA1c', 'Lipid panel or ApoB', 'Vitamin D', 'TSH'])
+        colours = {m['id']: m['colour'] for m in r['blood']['markers']}
+        self.assertEqual(colours['crp'], 'grey')
+        self.assertEqual(self.S.blood_colour('crp', 2), 'yellow')
+        self.assertEqual(self.S.blood_colour('crp', 6), 'red')
+
+    def test_photo_waits_for_the_agent(self):
+        png = (ROOT / 'icon.png').read_bytes()
+        code, b = self.upload(png, 'image/png', 'IMG_1.png')
+        r = json.loads(b)
+        self.assertTrue(r['needs_reading'])
+        rid = r['report']
+        out = self.mcp('health_blood_report')['result']
+        self.assertEqual([c['type'] for c in out['content']], ['text', 'image'])
+        self.assertEqual(out['structuredContent']['report']['id'], rid)
+        res = self.mcp('health_blood_add', {'report': rid, 'rows': [{'marker': 'CRP', 'value': 0.9, 'unit': 'mg/L', 'date': '2026-02-01'},
+                                                                    {'marker': 'albumin', 'value': 4.5, 'unit': 'g/dL', 'date': '2026-02-01'}]})['result']
+        self.assertFalse(res['isError'], res)
+        info = self.get('/api/blood')[1]
+        self.assertEqual(len(info['to_check']), 2)                  # the agent's rows wait for the owner too
+        self.assertFalse(info['has_results'])
+        self.assertEqual(info['reports'][0]['state'], 'read')
+        self.assertEqual(http(self.port, 'GET', '/api/blood/file?report=' + rid)[1], png)
+        drop = [x['id'] for x in info['to_check']]
+        self.assertEqual(self.post('/api/blood/check', {'save': [], 'drop': drop})[1]['blood']['to_check'], [])
+        self.assertEqual(self.post('/api/blood/delete', {'report': rid})[0], 200)
+        self.assertEqual(http(self.port, 'GET', '/api/blood/file?report=' + rid)[0], 404)
+
+    def test_pasted_text(self):
+        text = 'Patient DOB: 01/02/1980\nCollected: 11/02/2026\nHemoglobin A1c 5.4 %\nLDL Cholesterol 128 mg/dL\nLymphocytes, absolute 2.0 K/uL\nTSH 2.1 uIU/mL\nVitamin D, 25-Hydroxy 34 ng/mL'
+        _, r = self.post('/api/blood/text', {'text': text})
+        got = {x['marker']: (round(x['value'], 2), x['date']) for x in r['blood']['to_check']}
+        self.assertEqual(got, {'hba1c': (5.4, '2026-11-02'), 'ldl': (3.31, '2026-11-02'), 'tsh': (2.1, '2026-11-02'), 'vitd': (34, '2026-11-02')})
+
+    def test_view_hooks(self):
+        js = (ROOT / 'web/blood.js').read_text()
+        html = (ROOT / 'web/index.html').read_text()
+        self.assertIn('<script defer src="blood.js"></script>', html)
+        self.assertIn('id="blood"', html)
+        self.assertNotIn('data-m="blood"', html)                     # the Blood tab exists only while the switch is on
+        self.assertIn("api('api/blood')", js)
+        self.assertNotRegex((ROOT / 'web/styles.css').read_text(), r'#[0-9a-fA-F]{3,6}\b|rgb\(')
