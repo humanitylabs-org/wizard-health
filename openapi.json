@@ -604,6 +604,87 @@
           }
         }
       }
+    },
+    "/api/blood": {
+      "get": {
+        "summary": "Blood results (switch blood-results; 404 when off): markers with history and colour, biological age, rows to check, reports, what to ask the lab for",
+        "responses": {
+          "200": {
+            "description": "Blood results"
+          },
+          "404": {
+            "description": "Switch off"
+          }
+        }
+      },
+      "post": {
+        "summary": "Add results the owner typed: rows of {marker, value, unit, date}; saved at once",
+        "responses": {
+          "200": {
+            "description": "Saved"
+          }
+        }
+      }
+    },
+    "/api/blood/upload": {
+      "post": {
+        "summary": "A lab report as it is (PDF or photo, raw body with its own Content-Type, ?name=). A PDF text layer is read now (rows to check); a photo waits for the agent",
+        "responses": {
+          "200": {
+            "description": "Stored"
+          }
+        }
+      }
+    },
+    "/api/blood/text": {
+      "post": {
+        "summary": "Pasted report text {text}: read into rows to check",
+        "responses": {
+          "200": {
+            "description": "Read"
+          }
+        }
+      }
+    },
+    "/api/blood/check": {
+      "post": {
+        "summary": "The owner's answer to the rows to check: {save: [{id, marker, value, unit, date}], drop: [id]}",
+        "responses": {
+          "200": {
+            "description": "Saved"
+          }
+        }
+      }
+    },
+    "/api/blood/delete": {
+      "post": {
+        "summary": "Delete a saved result {id} or a report {report}",
+        "responses": {
+          "200": {
+            "description": "Deleted"
+          }
+        }
+      }
+    },
+    "/api/blood/birth": {
+      "post": {
+        "summary": "Set the birth date {birth_date: YYYY-MM-DD} for real age",
+        "responses": {
+          "200": {
+            "description": "Saved"
+          }
+        }
+      }
+    },
+    "/api/blood/file": {
+      "get": {
+        "summary": "A dropped report file (?report=<id>)",
+        "responses": {
+          "200": {
+            "description": "The file"
+          }
+        }
+      }
     }
   }
 }

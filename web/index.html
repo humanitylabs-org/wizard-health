@@ -16,6 +16,7 @@
   <script defer src="wizard-sheet.js"></script>
   <script defer src="words.js"></script>
   <script defer src="app.js"></script>
+  <script defer src="blood.js"></script>
 </head>
 <body>
   <div class="wz-app hl-app">
@@ -58,6 +59,8 @@
         <!-- One legend for all three graphs: the same green / yellow / red everywhere, in plain words -->
         <p class="hl-legend" id="legend" role="img"></p>
       </section>
+      <!-- Blood results (switch blood-results, #22): biological age, each marker over time, what to ask the lab for. Filled by blood.js -->
+      <section id="blood" class="hl-blood" aria-label="Blood results" hidden></section>
     </main>
     <!-- Narrow windows: the picker is a thumb bar at the bottom of the window, below the content (never over it) -->
     <nav class="hl-dock" id="dock" aria-label="Show" hidden>
@@ -99,5 +102,7 @@
   <dialog class="wz-sheet hl-sheet" id="sheet" aria-labelledby="sheet-h"><div id="sheet-body"></div></dialog>
   <!-- The file picked for Import a file (a CSV, read in the page and sent as text, or the Apple Health export.zip, sent as it is) -->
   <input type="file" id="csvfile" accept=".csv,text/csv,text/plain,.zip,application/zip,.xml" hidden>
+  <!-- A lab report for Blood: a PDF or a photo, sent as it is -->
+  <input type="file" id="labfile" accept="application/pdf,.pdf,image/*" hidden>
 </body>
 </html>
