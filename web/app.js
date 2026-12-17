@@ -255,7 +255,7 @@ function fillBar(bar, g) {
   bar.hidden = !g;
   if (!g) return;
   const zone = bar.querySelector('.hl-azone'), mark = bar.querySelector('.hl-amark'), ticks = bar.querySelector('.hl-aticks');
-  zone.style.left = pct(g.lo, g.max); zone.style.width = pct(g.hi - g.lo, g.max);
+  zone.style.left = pct(g.lo, g.max); zone.style.width = pct(Math.min(g.hi, g.max) - g.lo, g.max);   // never past the track's end (#29)
   mark.style.left = pct(g.v, g.max);
   const fmt = x => Number.isInteger(x) ? String(x) : x.toFixed(1);
   ticks.replaceChildren(...(g.lo > 0 ? [g.lo, g.hi] : [g.hi]).map(x => { const t = h('span', '', fmt(x)); t.style.left = pct(x, g.max); return t; }));

@@ -1241,6 +1241,12 @@ class WordsTest(unittest.TestCase):
         # the direction always agrees with the colour's side
         for v in (0, 9.9, 10, 14, 14.1, 17.1, 21):
             self.assertEqual(G(v, 50)['side'], self.run_js(f"W.actMatch({v}, 50).side"), v)
+        # #29: a source's target past its scale_max (NOOP: 90-150 on a 0-120 scale) stretches the bar to the target's top
+        N = "{label: 'Active minutes', unit: 'min', scale_max: 120, targets: {high: [90, 150], medium: [45, 90], low: [0, 45]}, over_margin: 30}"
+        g = self.run_js(f"W.actGuide(88, 80, {N}, false)")
+        self.assertEqual((g['lo'], g['hi'], g['max'], g['v']), (90, 150, 150, 88))
+        self.assertEqual(self.run_js(f"W.actGuide(170, 80, {N}, false).max"), 170)    # the value still wins past both
+        self.assertEqual(self.run_js(f"W.actGuide(30, 50, {N}, false).max"), 120)     # inside the scale: unchanged
 
     def test_recovery_vs_sleep(self):
         R = lambda score, h, need, past=False: self.run_js(f"W.recoveryVsSleep({score}, {h}, {need}, {str(past).lower()})")
