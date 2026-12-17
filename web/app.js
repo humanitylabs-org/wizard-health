@@ -301,7 +301,7 @@ for (const root of document.querySelectorAll('.hl-panel')) {
 }
 // Panels the window shows right now (hidden ones have no width to size a graph by).
 // Narrow windows have two tabs: Activity, and Recovery with Sleep under it.
-const TAB = { activity: ['activity'], recovery: ['recovery', 'sleep'], blood: [] };   // blood: the Blood tab (blood.js, switch blood-results)
+const TAB = { activity: ['activity'], recovery: ['recovery', 'sleep'], blood: [] };   // blood: the Blood tab (blood.js)
 const visible = () => wide() ? METRICS.map(m => P[m]) : TAB[METRIC].map(m => P[m]);
 // Tiled desktop windows fold the slim Recovery and Sleep cards (keep 1100 in step with styles.css); phones fold every card.
 const foldable = m => !wide() || (m !== 'activity' && app.clientWidth < 1100);

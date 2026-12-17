@@ -272,7 +272,8 @@ class HealthTest(unittest.TestCase):
         self.assertEqual(http(self.port, 'POST', '/api/refresh', {})[0], 200)
         code, body = http(self.port, 'POST', '/mcp', {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
         names = [t['name'] for t in json.loads(body)['result']['tools']]
-        self.assertEqual(names, ['health_daily_summary', 'health_days', 'health_trends', 'health_sleep', 'health_workouts', 'health_status', 'health_wake', 'health_log_day'])
+        self.assertEqual(names, ['health_daily_summary', 'health_days', 'health_trends', 'health_sleep', 'health_workouts', 'health_status', 'health_wake', 'health_log_day',
+                                  'health_blood_results', 'health_biological_age', 'health_blood_lab_list', 'health_blood_report', 'health_blood_add'])
         for name, args in [('health_daily_summary', {}), ('health_daily_summary', {'day': '2026-10-01'}), ('health_days', {'from': '2026-10-01'}),
                            ('health_trends', {'days': 7}), ('health_sleep', {}), ('health_workouts', {}), ('health_status', {}), ('health_wake', {'date': '2026-10-20'})]:
             code, body = http(self.port, 'POST', '/mcp', {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': name, 'arguments': args}})
@@ -1413,13 +1414,15 @@ class ManualLogTest(unittest.TestCase):
     def test_5_switch_is_gone_and_its_stored_value_cleared(self):
         S = self.S
         self.assertNotIn('manual-log', [x['id'] for x in S.SWITCHES])
+        self.assertNotIn('blood-results', [x['id'] for x in S.SWITCHES])
         d = self.tmp / 'sw-5'; d.mkdir()
         old = os.environ.get('WIZARD_SWITCHES_DIR'); os.environ['WIZARD_SWITCHES_DIR'] = str(d)
         try:
-            (d / 'switches.json').write_text(json.dumps({'manual-log': False, 'report-yesterday-activity': True}))
+            (d / 'switches.json').write_text(json.dumps({'manual-log': False, 'blood-results': False, 'report-yesterday-activity': True}))
             S.forget_retired_switches()
             self.assertEqual(json.loads((d / 'switches.json').read_text()), {'report-yesterday-activity': True})
             self.assertNotIn('manual-log', [x['id'] for x in S.switches_doc()['switches']])
+            self.assertNotIn('blood-results', [x['id'] for x in S.switches_doc()['switches']])
         finally:
             if old is None: os.environ.pop('WIZARD_SWITCHES_DIR', None)
             else: os.environ['WIZARD_SWITCHES_DIR'] = old
@@ -1444,7 +1447,7 @@ class ManualLogTest(unittest.TestCase):
         code, body = http(self.port, 'POST', '/api/log/delete', {'date': END.isoformat()})
         self.assertEqual(code, 200)
         names = [x['name'] for x in S.rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})['result']['tools']]
-        self.assertEqual(names[-1], 'health_log_day')
+        self.assertIn('health_log_day', names)
         tool = next(x for x in S.tools() if x['name'] == 'health_log_day')
         self.assertFalse(tool['annotations']['readOnlyHint'])
         r = S.rpc({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'health_log_day', 'arguments': {'date': END.isoformat(), 'feel': 'so-so', 'sleep_h': 6.5}}})
@@ -1573,7 +1576,7 @@ if __name__ == '__main__':
 
 
 class BloodTest(unittest.TestCase):
-    """#22 (switch blood-results): lab results in Health. A PDF's text layer and pasted text are read here, a photo waits
+    """#22: lab results in Health. A PDF's text layer and pasted text are read here, a photo waits
     for the agent; read rows count only once the owner saved them; units line up; PhenoAge from the nine markers; MCP."""
 
     @classmethod
@@ -1581,7 +1584,7 @@ class BloodTest(unittest.TestCase):
         sys.path.insert(0, str(ROOT / 'app'))
         import server
         cls.S = S = importlib.reload(server)
-        cls.saved = (S.GRANTS_FILE, S.ENV_SOURCES, S.DATA, S.KNOWN, S.switch_on)
+        cls.saved = (S.GRANTS_FILE, S.ENV_SOURCES, S.DATA, S.KNOWN)
         cls.tmp = Path(tempfile.mkdtemp())
         cls.app = serve(S.Handler)
         cls.port = cls.app.server_address[1]
@@ -1590,7 +1593,7 @@ class BloodTest(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         S = cls.S
-        S.GRANTS_FILE, S.ENV_SOURCES, S.DATA, S.KNOWN, S.switch_on = cls.saved
+        S.GRANTS_FILE, S.ENV_SOURCES, S.DATA, S.KNOWN = cls.saved
         cls.app.shutdown()
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
@@ -1599,8 +1602,6 @@ class BloodTest(unittest.TestCase):
         S.DATA = self.tmp / ('data-' + self._testMethodName)
         S.GRANTS_FILE, S.ENV_SOURCES = '/nonexistent', []
         S.KNOWN = [dict(k, base='http://127.0.0.1:9') for k in self.saved[3]]
-        self.on = True
-        S.switch_on = lambda i: self.on if i == 'blood-results' else False
 
     def get(self, path):
         code, b = http(self.port, 'GET', path)
@@ -1616,15 +1617,6 @@ class BloodTest(unittest.TestCase):
 
     def upload(self, data, kind, name):
         return http(self.port, 'POST', '/api/blood/upload?name=' + name, data, {'Content-Type': kind})
-
-    def test_switch_off_changes_nothing(self):
-        self.on = False
-        self.assertEqual(http(self.port, 'GET', '/api/blood')[0], 404)
-        self.assertEqual(self.post('/api/blood', {'marker': 'albumin', 'value': 44})[0], 404)
-        self.assertEqual(self.upload(b'%PDF-1.4', 'application/pdf', 'x.pdf')[0], 404)
-        _, b = http(self.port, 'POST', '/mcp', {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
-        self.assertFalse([t for t in json.loads(b)['result']['tools'] if 'blood' in t['name'] or 'biological' in t['name']])
-        self.assertIn('error', self.mcp('health_biological_age'))
 
     def test_pdf_report_read_checked_then_saved(self):
         pdf = (ROOT / 'tests/fixtures/lab-report.pdf').read_bytes()      # Chrome's print of lab-report.html (CID fonts)
