@@ -1252,6 +1252,8 @@ def _with_scale(d, scales):
     if not isinstance(ld, dict):
         return d
     sc = scales.get((d.get('origins') or {}).get('load') or d.get('source')) or {}
+    if ld.get('label') and sc.get('label') and ld['label'] != sc['label']:
+        return d        # #28: an older day on another scale (strain before active minutes) keeps its own
     extra = {k: sc[k] for k in _LOAD_KEYS if k not in ld and k in sc}
     return dict(d, load=dict(ld, **extra)) if extra else d
 
@@ -1503,7 +1505,7 @@ def daily_summary(args=None):
         parts.append(f"slept {_hm(sl['asleep_h'])}" + (f" ({lb['sleep_score'].lower()} {sl['score']:g}%)" if sl.get('score') is not None else ''))
     ld = d.get('load') or {}
     if ld.get('value') is not None:
-        parts.append(f"{(ld.get('label') or lb['load']).lower()} {ld['value']:g}" + (f" of {ld['max']:g}" if ld.get('max') else ''))
+        parts.append(_load_words(dict(ld, label=ld.get('label') or lb['load'])))
     if d.get('workouts'):
         parts.append(f"{len(d['workouts'])} workout" + ('s' if len(d['workouts']) != 1 else ''))
     filled = [(k, d['origins'][k]) for k in d.get('filled') or []]
@@ -1676,16 +1678,18 @@ def _activity_tile(day, days, pick):
     v = (d.get('load') or {}).get('value')
     when = '' if day == pick else 'yesterday · '
     if not am:
-        return {'name': 'Activity', 'value': f'{v:.1f}' if _num(v) else '–', 'word': 'No data', 'tone': 'grey',
+        return {'name': 'Activity', 'value': (f'{round(v)}' if _is_min(d.get('load')) else f'{v:.1f}') if _num(v) else '–', 'word': 'No data', 'tone': 'grey',
                 'note': (when + 'no recovery score to judge it').strip(' ·') if _num(v) else (when + 'not recorded').strip(' ·')}
     s, lo, hi, tgt = am['strain'], am['target_low'], am['target_high'], am['target'].replace('-', '–')
+    # #28: a minutes load reads as whole minutes ('12 min short of 22–150'), never as a strain-style decimal
+    f = (lambda x: f'{round(x)} min') if _is_min(d.get('load')) else (lambda x: f'{x:.1f}')
     if am['side'] == 'under' and lo:
-        note = f'{lo - s:.1f} short of {tgt}'
+        note = f'{f(lo - s)} short of {tgt}'
     elif am['side'] == 'over':
-        note = f'{s - hi:.1f} over {tgt}'
+        note = f'{f(s - hi)} over {tgt}'
     else:
         note = f'target {tgt}'
-    return {'name': 'Activity', 'value': f'{s:.1f}', 'word': am['word'], 'tone': am['colour'], 'note': when + note}
+    return {'name': 'Activity', 'value': f(s).replace(' min', ''), 'word': am['word'], 'tone': am['colour'], 'note': when + note}
 
 
 def report_section(args, now=None):
@@ -1755,7 +1759,9 @@ def report_section(args, now=None):
     line = f"{_REC_PHRASE.get(rc, 'No recovery score')}, {_SLEEP_PHRASE.get(sb.get('word'), 'no sleep score')}." + (f' {heart[0].upper()}{heart[1:]}.' if heart else '')
     today_am = (days.get(report_date) or {}).get('activity_match') or {}
     if show_activity and pick == report_date and today_am.get('target'):   # 0.16.4: today's goal from this morning's recovery
-        line += f" Today's activity target: {(days.get(report_date) or {}).get('load', {}).get('label') or 'strain'} {today_am['target'].replace('-', '–')}."
+        tl, tt = (days.get(report_date) or {}).get('load') or {}, today_am['target'].replace('-', '–')
+        line += (f" Today's activity target: {tt} {str(tl.get('label') or 'active minutes').lower()}." if _is_min(tl) else
+                 f" Today's activity target: {tl.get('label') or 'strain'} {tt}.")
     end = dt.date.fromisoformat(pick)
     strip_days = [(end - dt.timedelta(days=6 - i)).isoformat() for i in range(7)]
     rows = [{'name': 'Recovery', 'tones': [(days.get(k) or {}).get('recovery_colour') for k in strip_days]},
@@ -1806,6 +1812,12 @@ def trends(args):
     frm = end - dt.timedelta(days=n - 1)
     cur = _read(view, frm.isoformat(), end.isoformat(), newest_first=False)
     prev = _read(view, (end - dt.timedelta(days=2 * n - 1)).isoformat(), (frm - dt.timedelta(days=1)).isoformat())
+    # #28: one load scale per series. Old strain days and newer active-minute days never share an axis or an average:
+    # the series keeps only the days on the newest day's scale (active minutes start on their first day).
+    newest = next((d['load'] for d in reversed(cur) if _present('load', d.get('load'))), None)
+    if newest is not None:
+        keep = lambda d: dict(d, load=None) if _present('load', d.get('load')) and _is_min(d['load']) != _is_min(newest) else d
+        cur, prev = [keep(d) for d in cur], [keep(d) for d in prev]
     by = {d['date']: d for d in cur}
     series = []
     for i in range(n):
@@ -1822,6 +1834,148 @@ def trends(args):
     return {'source': sid, 'merged_from': view[1], 'days': n, 'from': frm.isoformat(), 'to': end.isoformat(), 'labels': _labels(meta),
             'summary': summary, 'readiness_bands': bands, 'days_with_data': len(cur), 'series': series,
             'filled_metrics': filled}
+
+
+# ---- Fitness (#28): standard measures a doctor recognises, worked out from the raw wearable data ----
+# Weekly active minutes against the WHO goal (a load with unit 'min' and week_goal, e.g. NOOP 0.3.0's
+# moderate-equivalent MVPA minutes), VO2max as a 30-day median (a source's real VO2max first, else its estimate in
+# extras.<provider>.vo2max_est), the VO2max age from the FRIEND registry's treadmill medians (Kaminsky et al. 2015,
+# Mayo Clin Proc, table 3: 50th percentile per decade, by sex), and resting HR / HRV as 7-day averages and 30-day lines.
+FRIEND_P50 = {'male': (48.0, 42.4, 37.8, 32.6, 28.2, 24.4), 'female': (37.6, 30.2, 26.7, 23.4, 20.0, 18.3)}
+FRIEND_AGES = (25, 35, 45, 55, 65, 75)          # the middle of each decade, 20-29 ... 70-79
+SEXES = {'male': 'male', 'man': 'male', 'm': 'male', 'female': 'female', 'woman': 'female', 'f': 'female', 'w': 'female'}
+
+
+def _is_min(ld):
+    return isinstance(ld, dict) and str(ld.get('unit') or '').strip().lower() in ('min', 'mins', 'minutes')
+
+
+def _load_words(ld, v=None):
+    """A load in words: '35 active minutes' for a minutes load, else '<label> 12.5 of 21' (WHOOP keeps its strain)."""
+    v = ld.get('value') if v is None else v
+    label = str(ld.get('label') or 'Load').lower()
+    if _is_min(ld):
+        return f"{round(v)} {label if 'min' in label else label + ' minutes'}"
+    return f'{label} {v:g}' + (f" of {ld['max']:g}" if _num(ld.get('max')) else '')
+
+
+def sex_setting(value=None, clear=False):
+    """The sex whose norms the VO2max age uses ('male' or 'female'), asked once, kept on the box."""
+    if clear or value is not None:
+        v = SEXES.get(str(value).strip().lower()) if not clear else None
+        if not clear and not v:
+            raise Problem(400, "Sex must be 'male' or 'female' (which norms to compare with).")
+        _setting('sex', v, clear=clear)
+    return _setting('sex')
+
+
+def vo2max_age(vo2, sex):
+    """The age whose FRIEND median VO2max equals this one: straight lines between the decade medians, the nearest
+    line carried past either end, kept within 20-90. None without a value or a sex."""
+    p = FRIEND_P50.get(sex)
+    if not p or not _num(vo2) or vo2 <= 0:
+        return None
+    i = next((k for k in range(len(p) - 1) if vo2 >= p[k + 1]), len(p) - 2)
+    age = FRIEND_AGES[i] + (p[i] - vo2) * 10 / (p[i] - p[i + 1])
+    return round(min(max(age, 20.0), 90.0), 1)
+
+
+def _vo2_of(d):
+    """One day's VO2max: (value, 'measured') from a source's real VO2max, else (value, 'estimate'), else (None, None)."""
+    ex = [x for x in (d.get('extras') or {}).values() if isinstance(x, dict)]
+    for v, kind in ([(d.get(k), 'measured') for k in ('vo2max_ml_kg_min', 'vo2max')] + [(x.get('vo2max'), 'measured') for x in ex]
+                    + [(x.get('vo2max_est'), 'estimate') for x in ex]):
+        if _num(v) and 10 <= v <= 95:
+            return v, kind
+    return None, None
+
+
+def _median(xs):
+    xs = sorted(xs)
+    n = len(xs)
+    return (xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2) if n else None
+
+
+def week_minutes(rows, end):
+    """Active minutes over the 7 days up to `end` against the source's week_goal (only days whose load is in
+    minutes count); None unless the newest load is a minutes load with a week_goal."""
+    loads = [d for d in rows if d['date'] <= end and _present('load', d.get('load'))]
+    ld = loads[-1]['load'] if loads else None
+    if not _is_min(ld) or not _num(ld.get('week_goal')) or ld['week_goal'] <= 0:
+        return None
+    start = (dt.date.fromisoformat(end) - dt.timedelta(days=6)).isoformat()
+    vals = [d['load']['value'] for d in loads if d['date'] >= start and _is_min(d['load'])]
+    total, goal = round(sum(vals)), _clean(ld['week_goal'])
+    return {'minutes': total, 'goal': goal, 'from': start, 'to': end, 'days': len(vals), 'reached': total >= goal,
+            'pct': round(100 * total / goal), 'method': ld.get('method'),
+            'text': f'This week {total} of {goal:g} active minutes'}
+
+
+def _trend(rows, end, get, name, unit):
+    days = [(dt.date.fromisoformat(end) - dt.timedelta(days=29 - i)).isoformat() for i in range(30)]
+    by = {d['date']: get(d) for d in rows}
+    series = [{'day': k, 'value': by.get(k) if _num(by.get(k)) else None} for k in days]
+    a7, a30 = _avg([s['value'] for s in series[-7:]]), _avg([s['value'] for s in series])
+    return {'avg7': a7, 'avg30': a30, 'unit': unit, 'series': series,
+            'text': f'{name} {round(a7)} {unit}, 7-day average' if a7 is not None else f'No {name.split(" (")[0].lower()} in the last 7 days.'}
+
+
+def combined_age(pheno, vo2):
+    """Biological age as the mean of PhenoAge and the VO2max age (as on bio.pieter.com), only when both exist."""
+    p = pheno.get('biological_age') if pheno.get('available') else None
+    v = (vo2 or {}).get('age')
+    out = {'available': p is not None and v is not None, 'phenoage': p, 'vo2max_age': v,
+           'method': 'the mean of PhenoAge (blood) and VO2max age (fitness)'}
+    if out['available']:
+        out['age'] = round((p + v) / 2, 1)
+        out['text'] = f"Combined biological age {round(out['age'])}: the mean of PhenoAge {round(p)} and VO2max age {round(v)}"
+    else:
+        out['text'] = ('Biological age (combined) needs ' + ' and '.join(x for x, ok in (('PhenoAge from blood results', p is not None),
+                       ('a VO2max age', v is not None)) if not ok) + '.')
+    return out
+
+
+def fitness(args=None):
+    """The Fitness card: week active minutes, VO2max and its age, resting HR and HRV lines, the combined biological age."""
+    view = _view(args or {})
+    end = _view_latest(view)
+    birth, sex = birth_date(), sex_setting()
+    out = {'source': view[0], 'available': bool(end), 'to': end, 'sex': sex, 'birth_date': birth}
+    if not end:
+        return dict(out, text='No health data synced yet.')
+    rows = _read(view, (dt.date.fromisoformat(end) - dt.timedelta(days=29)).isoformat(), end, newest_first=False)
+    vals = {'measured': [], 'estimate': []}
+    for d in rows:
+        v, kind = _vo2_of(d)
+        if kind:
+            vals[kind].append(v)
+    kind = 'measured' if vals['measured'] else 'estimate'
+    vo2 = None
+    if vals[kind]:
+        med = round(_median(vals[kind]), 1)
+        real = _age_at(birth, dt.date.today().isoformat()) if birth else None
+        age = vo2max_age(med, sex)
+        vo2 = {'value': med, 'unit': 'ml/kg/min', 'kind': kind, 'days': len(vals[kind]), 'age': age,
+               'real_age': round(real, 1) if real else None, 'needs': [] if sex else ['sex'],
+               'method': 'VO2max age: FRIEND registry treadmill medians by age and sex (Kaminsky 2015)',
+               'note': ('An estimate from your heart rate, not a lab test.' if kind == 'estimate' else
+                        'From your wearable, not a lab test.'),
+               'text': f'VO2max {med:g} ml/kg/min (30-day median)' + (f', VO2max age {round(age)}' if age is not None else '')}
+    out.update(week=week_minutes(rows, end), vo2max=vo2,
+               resting_hr=_trend(rows, end, lambda d: d.get('resting_hr_bpm'), 'Resting heart rate', 'bpm'),
+               hrv=_trend(rows, end, lambda d: d.get('hrv_ms'), 'HRV (RMSSD)', 'ms'),
+               biological_age=combined_age(biological_age(), vo2))
+    out['text'] = '; '.join(x for x in ((out['week'] or {}).get('text'), (vo2 or {}).get('text'), out['resting_hr']['text'],
+                                        out['hrv']['text']) if x) + '.'
+    return out
+
+
+def set_profile(body):
+    if 'sex' in body:
+        sex_setting(body['sex'], clear=body['sex'] in (None, ''))
+    if body.get('birth_date'):
+        birth_date(body['birth_date'])
+    return {'ok': True, 'fitness': fitness()}
 
 
 def workouts(args):
@@ -1858,7 +2012,7 @@ _RANGE = {'type': 'object', 'properties': dict({'from': {'type': 'string', 'desc
           'additionalProperties': False}
 RO = {'readOnlyHint': True}
 TOOLS = [
-    {'name': 'health_daily_summary', 'description': "The owner's latest day (or a given day) from Health: readiness/recovery score 0-100 with band (high/medium/low), HRV, resting HR, SpO2, skin temp, last night's sleep (hours, stages, score, efficiency, respiratory rate), the day's load on the source's own scale (WHOOP: strain of 21), calories and workouts, plus a one-line text. Also the screen's one traffic light (green good, yellow okay, red needs attention): recovery_colour; sleep_band (colour, word Enough/A bit short/Short, pct_of_need: green 85%+, yellow 70-85%, red under 70%); activity_match (colour, word Right amount/A bit much/Room to push/Too much for today, target strain range from that day's recovery: Ready 14-18, So-so 10-14, Run down under 10). Labels come from the source. Omit day for the latest; readiness is scored after waking, so early in the day it reports the latest scored day (readiness_date). With several wearables: `source` is the owner's main source, `origins` maps each metric to the source it came from, `filled` lists metrics taken from another source because the main one had none that day, `source_names` names them, and `no_readiness_from` names the source when it gives no recovery score at all (never invented). Activity targets scale to the source's own load scale (activity_match.scale_max).",
+    {'name': 'health_daily_summary', 'description': "The owner's latest day (or a given day) from Health: readiness/recovery score 0-100 with band (high/medium/low), HRV, resting HR, SpO2, skin temp, last night's sleep (hours, stages, score, efficiency, respiratory rate), the day's load on the source's own scale (WHOOP: strain of 21; a load with unit 'min', e.g. NOOP, is active minutes: WHO moderate-equivalent minutes, never strain), calories and workouts, plus a one-line text. Also the screen's one traffic light (green good, yellow okay, red needs attention): recovery_colour; sleep_band (colour, word Enough/A bit short/Short, pct_of_need: green 85%+, yellow 70-85%, red under 70%); activity_match (colour, word Right amount/A bit much/Room to push/Too much for today, target range from that day's recovery: on WHOOP's strain Ready 14-18, So-so 10-14, Run down under 10; a minutes load uses the source's own targets, e.g. 22-150 minutes). Labels come from the source. Omit day for the latest; readiness is scored after waking, so early in the day it reports the latest scored day (readiness_date). With several wearables: `source` is the owner's main source, `origins` maps each metric to the source it came from, `filled` lists metrics taken from another source because the main one had none that day, `source_names` names them, and `no_readiness_from` names the source when it gives no recovery score at all (never invented). Activity targets scale to the source's own load scale (activity_match.scale_max).",
      'inputSchema': {'type': 'object', 'properties': dict({'day': {'type': 'string', 'description': 'YYYY-MM-DD (optional)'}}, **_SRC), 'additionalProperties': False}, 'annotations': RO},
     {'name': 'health_days', 'description': 'Day-by-day health records (readiness, HRV, resting HR, SpO2, skin temp, sleep, load, calories, workouts, extras, plus recovery_colour, sleep_band and activity_match as in health_daily_summary) between from and to, newest first. Each day is the main source record with any missing metric filled from another source: `source`, `origins` (metric -> source id), `filled`, `source_names`. Pass source=<id> to read one source alone. Use for specific dates or weeks.',
      'inputSchema': _RANGE, 'annotations': RO},
@@ -1885,8 +2039,12 @@ LOG_TOOL = {'name': 'health_log_day', 'description': "Log one day by hand in Hea
             'annotations': {'readOnlyHint': False, 'destructiveHint': False}}
 
 
+FITNESS_TOOL = {'name': 'health_fitness', 'description': "The owner's standard fitness measures, worked out on the box from the wearable's raw data (never a proprietary score): `week` active minutes over the last 7 days against the WHO goal of 150 (when the source counts active minutes), `vo2max` (ml/kg/min, 30-day median; kind measured or estimate, e.g. the Uth heart-rate estimate) with its `age` (VO2max age from the FRIEND registry medians by age and sex; needs the owner's sex), `resting_hr` and `hrv` (RMSSD) as 7-day and 30-day averages with a 30-day series, and `biological_age`: the mean of PhenoAge (blood) and VO2max age, only when both exist. Say it is an estimate, not a lab test.",
+                'inputSchema': {'type': 'object', 'properties': dict(_SRC), 'additionalProperties': False}, 'annotations': RO}
+
+
 def tools():
-    return TOOLS + [LOG_TOOL] + BLOOD_TOOLS
+    return TOOLS + [LOG_TOOL, FITNESS_TOOL] + BLOOD_TOOLS
 
 
 def call(name, a):
@@ -1904,6 +2062,8 @@ def call(name, a):
         return status_info()
     if name == 'health_wake':
         return wake_info(a)
+    if name == 'health_fitness':
+        return fitness(a)
     if name == 'health_log_day':
         out = log_day(a)
         return {'ok': True, 'day': out['day']}
@@ -2162,7 +2322,8 @@ def blood_info():
     for r in check:
         r['name'], r['unit'] = BLOOD_MARKERS[r['marker']][0], BLOOD_MARKERS[r['marker']][2]
     birth = birth_date()
-    return {'markers': markers, 'biological_age': biological_age(saved), 'birth_date': birth,
+    bio = biological_age(saved)
+    return {'markers': markers, 'biological_age': bio, 'combined_age': combined_age(bio, fitness().get('vo2max')), 'birth_date': birth,
             'to_check': check, 'reports': reports, 'lab_list': LAB_LIST, 'has_results': bool(saved),
             'units': {k: [{'id': u, 'label': _UNIT_LABEL.get(u, u)} for u in v[3]] for k, v in BLOOD_MARKERS.items()}}
 
@@ -2628,7 +2789,7 @@ def blood_report_for_agent(a):
 BLOOD_TOOLS = [
     {'name': 'health_blood_results', 'description': "The owner's blood test results in Health: every marker (albumin, creatinine, fasting glucose, CRP, lymphocyte %, MCV, RDW, ALP, white blood cells, plus HbA1c, LDL, ApoB, vitamin D, TSH) with a one-line plain explanation, its unit, the usual healthy range, the latest value and colour (green usual range, yellow borderline, red outside, grey no data) and its history by test date; rows still waiting for the owner to check (`to_check`), the reports dropped in, the biological age and `lab_list` (what to ask the lab for). Plain wording only, never a diagnosis.",
      'inputSchema': {'type': 'object', 'properties': {}, 'additionalProperties': False}, 'annotations': RO},
-    {'name': 'health_biological_age', 'description': "The owner's biological age (Levine PhenoAge) from their latest blood results and real age: biological_age, real_age, difference (negative = younger) and text like 'Biological age 33 · real age 40 (7.0 years younger)'. When markers or the birth date are missing it names them (`missing`, `needs`) instead of guessing; then suggest `lab_list` from health_blood_lab_list.",
+    {'name': 'health_biological_age', 'description': "The owner's biological age (Levine PhenoAge) from their latest blood results and real age: biological_age, real_age, difference (negative = younger) and text like 'Biological age 33 · real age 40 (7.0 years younger)'. `combined` adds the VO2max age and their mean (only when both exist). When markers or the birth date are missing it names them (`missing`, `needs`) instead of guessing; then suggest `lab_list` from health_blood_lab_list.",
      'inputSchema': {'type': 'object', 'properties': {}, 'additionalProperties': False}, 'annotations': RO},
     {'name': 'health_blood_lab_list', 'description': "What blood test to ask any lab for: the three standard orders that cover biological age (CBC with differential, comprehensive metabolic panel, hs-CRP), fasting about 8 hours, and the optional extras (HbA1c, lipid panel or ApoB, vitamin D, TSH). Use for 'what blood test should I get'.",
      'inputSchema': {'type': 'object', 'properties': {}, 'additionalProperties': False}, 'annotations': RO},
@@ -2648,7 +2809,8 @@ def blood_call(name, a):
     if name == 'health_blood_results':
         return blood_info()
     if name == 'health_biological_age':
-        return biological_age()
+        out = biological_age()
+        return dict(out, combined=combined_age(out, fitness().get('vo2max')))
     if name == 'health_blood_lab_list':
         return LAB_LIST
     if name == 'health_blood_report':
@@ -2755,6 +2917,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, wake_info(query))
             if path == '/api/trends':
                 return self.send(200, trends(query))
+            if path == '/api/fitness':
+                return self.send(200, fitness(query))
             if path == '/api/workouts':
                 return self.send(200, workouts(query))
             if path == '/api/sleep':
@@ -2825,6 +2989,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, blood_delete(b))
             if path == '/api/blood/birth':
                 return self.send(200, set_birth(b))
+            if path == '/api/fitness/profile':
+                return self.send(200, set_profile(b))
             if path == '/api/log':
                 return self.send(200, log_day(b))
             if path == '/api/log/delete':

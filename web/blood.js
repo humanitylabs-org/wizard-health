@@ -58,9 +58,17 @@ function ageCard() {
     const v = h('div', 'hl-fval'); v.append(h('b', 'fnum', '\u2013'), h('small', '', 'biological age'));
     c.append(v, h('p', 'hl-say', a.text));
   }
+  c.append(...combinedLines());
   if (!B.birth_date) c.append(birthForm());
   else { const b = h('button', 'hl-expand hl-bchange', 'Birth date ' + fmtD(B.birth_date)); b.type = 'button'; b.onclick = () => c.append(birthForm()); c.append(b); }
   return c;
+}
+// #28: biological age as the mean of PhenoAge and the VO2max age (Fitness), each part shown, the mean only with both.
+function combinedLines() {
+  const x = B.combined_age;
+  if (!x || !num(x.vo2max_age)) return [];
+  const parts = (num(x.phenoage) ? 'PhenoAge ' + Math.round(x.phenoage) + ' \u00b7 ' : '') + 'VO2max age ' + Math.round(x.vo2max_age);
+  return [h('p', 'hl-say hl-bcomb', x.available ? 'Combined biological age ' + Math.round(x.age) + ': the mean of ' + parts.replace(' \u00b7 ', ' and ') + '.' : parts + ' (from Fitness).')];
 }
 function birthForm() {
   const f = h('form', 'hl-bbirth'); f.noValidate = true;

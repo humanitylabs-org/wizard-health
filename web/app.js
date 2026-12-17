@@ -248,6 +248,16 @@ function fillRows(dl, list) {
   }
   dl.hidden = !dl.children.length;
 }
+// #28: a load counted in minutes with a weekly goal (WHO 150 active minutes): the 7 days up to the shown day, only days
+// whose load is in minutes (older strain days never count). Today's line above stays as it is.
+const weekOf = iso => window.HealthWords.weekMinutes([0, 1, 2, 3, 4, 5, 6].map(i => loadOf(rec4(addDays(iso, -i)))), !!sel);
+function fillWeek(box, w) {
+  box.hidden = !w;
+  if (!w) return;
+  box.querySelector('.wtxt').textContent = w.text;
+  box.setAttribute('aria-label', w.text);
+  box.querySelector('i').style.width = pct(w.v, w.goal);
+}
 // Activity's progress bar: the green target zone on the scale, a marker where the day's effort is now, the zone's edges
 // as ticks. Drawn in the card's own text colour (the fill already carries the verdict), so it reads on every fill.
 const pct = (x, max) => Math.max(0, Math.min(100, 100 * x / max)) + '%';
@@ -346,6 +356,7 @@ function renderFocus() {
   for (const m of METRICS) focusPanel(P[m], iso);
   for (const b of el('metric').children) b.setAttribute('aria-checked', String(b.dataset.m === METRIC));
   app.classList.toggle('hl-blood-tab', METRIC === 'blood');
+  app.classList.toggle('hl-rec-tab', METRIC === 'recovery');   // narrow windows: Fitness sits under Recovery & sleep
   for (const m of METRICS) P[m].root.classList.toggle('is-on', TAB[METRIC].includes(m));
 }
 function focusPanel(X, iso) {
@@ -362,6 +373,7 @@ function focusPanel(X, iso) {
   q('fchip').textContent = F.chip || ''; q('fchip').hidden = !F.chip;
   q('fsay').textContent = F.say + (F.also ? ' ' + F.also : '');
   fillBar(q('fgoal'), F.guide);
+  fillWeek(q('fweek'), m === 'activity' ? weekOf(iso) : null);
   fillStages(q('fstages'), m === 'sleep' ? d.sleep || {} : {});
   fillRows(q('fkv'), rec4(iso) ? detailsOf(m, d, iso) : []);
   const from = rec4(iso) ? headFrom(m, d) : '';
