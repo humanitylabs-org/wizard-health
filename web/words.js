@@ -82,14 +82,15 @@
 
   // Activity's progress bar and its one direction sentence: where the day's effort sits against its target zone, so a
   // yellow card says which way to go ("11.5 to go" vs "1.5 over"). Null when actMatch has no verdict.
-  // { lo, hi, max, v, side, text }: lo/hi = the green zone, max = the bar's end (the scale's top, never below the value).
+  // { lo, hi, max, v, side, text }: lo/hi = the green zone, max = the bar's end (the scale's top, never below the value or
+  // the zone's top: a source's target can go past its scale_max, #29).
   function actGuide(strain, score, load, past) {
     const m = actMatch(strain, score, load), t = targets(load), r = recBand(score);
     if (!m || !t || m.goal) return null;   // the daily goal says it in one sentence (matchSay), no target bar
     const v = Math.round(strain * 10) / 10, [lo, hi] = t[r];
     const whole = num(t.max) && t.max >= 50;
     const f = x => { const y = whole ? Math.round(x) : Math.round(x * 10) / 10; return Number.isInteger(y) ? String(y) : y.toFixed(1); };
-    const max = Math.max(num(t.max) ? t.max : hi + 2 * t.slack, v);
+    const max = Math.max(num(t.max) ? t.max : hi + 2 * t.slack, hi, v);
     let text;
     if (m.side === 'under') text = past ? f(lo - v) + ' short of your target.' : f(lo - v) + ' to go to reach your target.';
     else if (m.side === 'over') text = past ? f(v - hi) + ' over your target.' : m.band === 'lo' ? f(v - hi) + ' over your target. Stop for today.' : f(v - hi) + ' over your target. Take it easy.';
