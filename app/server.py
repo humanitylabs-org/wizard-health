@@ -1886,7 +1886,7 @@ LOG_TOOL = {'name': 'health_log_day', 'description': "Log one day by hand in Hea
 
 
 def tools():
-    return TOOLS + [LOG_TOOL] + (BLOOD_TOOLS if switch_on(BLOOD_SWITCH) else [])
+    return TOOLS + [LOG_TOOL] + BLOOD_TOOLS
 
 
 def call(name, a):
@@ -1907,7 +1907,7 @@ def call(name, a):
     if name == 'health_log_day':
         out = log_day(a)
         return {'ok': True, 'day': out['day']}
-    if name in {t['name'] for t in BLOOD_TOOLS} and switch_on(BLOOD_SWITCH):
+    if name in {t['name'] for t in BLOOD_TOOLS}:
         return blood_call(name, a)
     raise KeyError(name)
 
@@ -1943,14 +1943,13 @@ def rpc(msg):
     return {'jsonrpc': '2.0', 'id': i, 'result': r}
 
 
-# ---------------- blood results (#22, switch blood-results) ----------------
+# ---------------- blood results (#22) ----------------
 # Lab results the owner drops in (a PDF, a photo or pasted report text) or types, stored on the box in one unit per
 # marker so history lines up across labs and countries. Biological age is Levine's PhenoAge (Levine et al. 2018,
 # Aging 10(4):573) from nine markers and real age. Health has no model of its own: a PDF's text layer and pasted text
 # are read here; a photo or a scanned PDF waits for the agent (health_blood_report / health_blood_add). Every read row
 # lands as "to check" and counts only once the owner saved it.
 
-BLOOD_SWITCH = 'blood-results'
 MAX_BLOOD_BYTES = int(os.environ.get('HEALTH_MAX_BLOOD_BYTES', str(15 * 1024 * 1024)))
 BLOOD_TYPES = {'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
                'image/heic': 'heic', 'image/heif': 'heif', 'image/gif': 'gif'}
@@ -2071,11 +2070,6 @@ def _blood_db():
     return c
 
 
-def _blood_on():
-    if not switch_on(BLOOD_SWITCH):
-        raise Problem(404, 'Not found.')
-
-
 def birth_date(value=None, clear=False):
     if clear or value is not None:
         if not clear:
@@ -2193,7 +2187,6 @@ def _row_in(r, how='hand'):
 
 def blood_add(body, status='saved', how='hand'):
     """Rows straight in (the owner typed them: saved) or as rows to check (read from a report or by the agent)."""
-    _blood_on()
     rows = body.get('rows')
     if rows is None and 'marker' in body:
         rows = [body]
@@ -2222,7 +2215,6 @@ def blood_add(body, status='saved', how='hand'):
 
 def blood_check(body):
     """The owner's answer to the rows to check: `save` (edited rows with their ids) become results, `drop` ids go."""
-    _blood_on()
     save, drop = body.get('save') or [], body.get('drop') or []
     if not isinstance(save, list) or not isinstance(drop, list):
         raise Problem(400, 'save and drop are lists.')
@@ -2251,7 +2243,6 @@ def blood_check(body):
 
 
 def blood_delete(body):
-    _blood_on()
     with LOCK:
         c = _blood_db()
         try:
@@ -2273,7 +2264,6 @@ def blood_delete(body):
 
 
 def set_birth(body):
-    _blood_on()
     birth_date(body.get('birth_date'), clear=body.get('birth_date') in (None, ''))
     return {'ok': True, 'blood': blood_info()}
 
@@ -2558,7 +2548,6 @@ def _report_path(rid):
 
 def blood_upload(read, size, kind, name):
     """A lab report as it is (PDF or photo): kept on the box; a PDF's text is read now, a photo waits for the agent."""
-    _blood_on()
     ext = BLOOD_TYPES.get(kind)
     if not ext:
         raise Problem(415, 'Send a PDF or a photo (JPEG, PNG, HEIC or WebP).')
@@ -2597,7 +2586,6 @@ def blood_upload(read, size, kind, name):
 
 def blood_text(body):
     """Pasted report text: read here, the rows land as rows to check."""
-    _blood_on()
     text = body.get('text')
     if not isinstance(text, str) or not text.strip():
         raise Problem(400, 'Paste the report text.')
@@ -2609,7 +2597,6 @@ def blood_text(body):
 
 def blood_report_for_agent(a):
     """One report for the agent to read (the newest waiting one by default): a PDF's text, or the photo itself."""
-    _blood_on()
     c = _blood_db()
     try:
         rid = a.get('report')
@@ -2658,7 +2645,6 @@ BLOOD_TOOLS = [
 
 
 def blood_call(name, a):
-    _blood_on()
     if name == 'health_blood_results':
         return blood_info()
     if name == 'health_biological_age':
@@ -2778,10 +2764,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/import/apple-health':
                 return self.send(200, apple_import_info())
             if path == '/api/blood':
-                _blood_on()
                 return self.send(200, blood_info())
             if path == '/api/blood/file':
-                _blood_on()
                 rid = query.get('report', '')
                 p = _report_path(rid) if BLOOD_ID_RE.match(rid) else None
                 if not p:
@@ -2892,10 +2876,6 @@ SWITCHES = [
      'description': "The Health card in the morning report adds an Activity tile for yesterday (strain vs that day's "
                     "recovery target: did you hit it) and an Activity row in the 7-day strip. Today is never shown.",
      'default': False, 'issues': ['humanitylabs-org/wizard-health#5']},
-    {'id': 'blood-results', 'name': 'Blood results',
-     'description': 'A Blood area in Health: drop in a lab report (PDF or photo) or type a value, see your biological age '
-                    '(PhenoAge) next to your real age and each marker over time, and a "What to ask the lab for" list.',
-     'default': False, 'issues': ['humanitylabs-org/wizard-health#22']},
 ]
 _SW_CONTRACT = 'wizard.app-switches/1'
 _SW_ROUTE = _sw_re.compile(r'(?:/[a-z0-9][a-z0-9-]{0,62})?/api/switches/?')
@@ -3026,8 +3006,9 @@ def wizard_switches_install(handler_cls):
 
 wizard_switches_install(Handler)
 
-# Switches that are gone: their feature is now on for everyone (manual-log, #8 and #9), so a stored value is dropped.
-RETIRED_SWITCHES = ('manual-log',)
+# Switches that are gone: their feature is now on for everyone (manual-log, #8 and #9; blood-results, #22), so a
+# stored value is dropped.
+RETIRED_SWITCHES = ('manual-log', 'blood-results')
 
 
 def forget_retired_switches():

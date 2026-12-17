@@ -1,9 +1,9 @@
 'use strict';
-// Blood results (#22, switch blood-results): biological age (PhenoAge) next to real age, each marker over time in the
+// Blood results (#22): biological age (PhenoAge) next to real age, each marker over time in the
 // same green / yellow / red as the rest of Health, and what to ask the lab for. Results come from a lab report the owner
 // drops in (a PDF is read here; a photo is read by the agent), pasted report text, or one value typed by hand. Every
-// row read from a report waits for the owner to check it and tap Save. With the switch off GET api/blood is 404 and
-// nothing here shows. Uses app.js's helpers (el, h, s, api, say, openSheet, closeSheet, setMetric, METRIC, app).
+// row read from a report waits for the owner to check it and tap Save.
+// Uses app.js's helpers (el, h, s, api, say, openSheet, closeSheet, setMetric, METRIC, app).
 let B = null;
 const BCLS = { green: 'c-hi', yellow: 'c-md', red: 'c-lo', grey: '' };
 const BWORD = { green: 'in the usual range', yellow: 'borderline', red: 'outside the usual range', grey: 'no result yet' };

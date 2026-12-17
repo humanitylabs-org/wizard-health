@@ -607,7 +607,7 @@
     },
     "/api/blood": {
       "get": {
-        "summary": "Blood results (switch blood-results; 404 when off): markers with history and colour, biological age, rows to check, reports, what to ask the lab for",
+        "summary": "Blood results: markers with history and colour, biological age, rows to check, reports, what to ask the lab for",
         "responses": {
           "200": {
             "description": "Blood results"
