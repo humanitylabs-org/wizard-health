@@ -272,7 +272,7 @@ class HealthTest(unittest.TestCase):
         self.assertEqual(http(self.port, 'POST', '/api/refresh', {})[0], 200)
         code, body = http(self.port, 'POST', '/mcp', {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
         names = [t['name'] for t in json.loads(body)['result']['tools']]
-        self.assertEqual(names, ['health_daily_summary', 'health_days', 'health_trends', 'health_sleep', 'health_workouts', 'health_status', 'health_wake', 'health_log_day',
+        self.assertEqual(names, ['health_daily_summary', 'health_days', 'health_trends', 'health_sleep', 'health_workouts', 'health_status', 'health_wake', 'health_log_day', 'health_fitness',
                                   'health_blood_results', 'health_biological_age', 'health_blood_lab_list', 'health_blood_report', 'health_blood_add'])
         for name, args in [('health_daily_summary', {}), ('health_daily_summary', {'day': '2026-10-01'}), ('health_days', {'from': '2026-10-01'}),
                            ('health_trends', {'days': 7}), ('health_sleep', {}), ('health_workouts', {}), ('health_status', {}), ('health_wake', {'date': '2026-10-20'})]:
@@ -1133,6 +1133,15 @@ class WordsTest(unittest.TestCase):
         code = f"const W = require({json.dumps(str(self.words))}); process.stdout.write(JSON.stringify({expr}));"
         return json.loads(subprocess.run([node, '-e', code], check=True, capture_output=True, text=True).stdout)
 
+    def test_week_minutes(self):
+        # #28: 7 days of loads, newest first; only minute loads count, the newest one sets the weekly goal
+        m = "{unit: 'min', week_goal: 150, value: %s}"
+        week = '[' + ', '.join([m % 40, 'null', m % 25, "{label: 'Strain', max: 21, value: 12}", m % 60, m % 0, m % 90]) + ']'
+        self.assertEqual(self.run_js(f"W.weekMinutes({week})"), {'v': 215, 'goal': 150, 'text': 'This week 215 of 150 active minutes'})
+        self.assertEqual(self.run_js(f"W.weekMinutes({week}, true).text"), 'That week 215 of 150 active minutes')
+        self.assertIsNone(self.run_js("W.weekMinutes([{label: 'Strain', max: 21, value: 12}, null, null, null, null, null, null])"))
+        self.assertIsNone(self.run_js("W.weekMinutes([{unit: 'min', value: 30}, null, null, null, null, null, null])"))   # no weekly goal
+
     def test_titles(self):
         # the title says what each metric is; exactly one line (Recovery's) explains recovery vs sleep
         self.assertEqual(self.run_js("W.title('recovery')"),
@@ -1724,3 +1733,110 @@ class BloodTest(unittest.TestCase):
         self.assertNotIn('data-m="blood"', html)                     # the Blood tab exists only while the switch is on
         self.assertIn("api('api/blood')", js)
         self.assertNotRegex((ROOT / 'web/styles.css').read_text(), r'#[0-9a-fA-F]{3,6}\b|rgb\(')
+
+
+class FitnessTest(unittest.TestCase):
+    """#28: standard measures from the raw wearable data. Week active minutes against the WHO goal (only minute days),
+    VO2max as a 30-day median and its FRIEND VO2max age, resting HR / HRV 7-day averages, the combined biological age;
+    a minutes load reads as minutes, old strain days keep their own scale and never share a series with minutes."""
+    LOAD = {'label': 'Active minutes', 'unit': 'min', 'min': 0, 'max': None, 'scale_max': 120, 'goal': 22, 'week_goal': 150,
+            'over_margin': 60, 'targets': {'high': [22, 150], 'medium': [22, 90], 'low': [0, 45]}, 'method': 'mvpa-hrr-who/1'}
+    MINS = [10, 25, 40, 0, 60, 18, 35]
+
+    @classmethod
+    def setUpClass(cls):
+        c = cls.noop = Connector('wizard-noop', 'NOOP', 'noop', 'Strain', 21, 30)
+        for i, d in enumerate(sorted(c.days)):
+            day = c.days[d][0]
+            day['resting_hr_bpm'], day['hrv_ms'] = 46 + i % 4, 70.0 + i % 9
+            if i >= 10:     # the last 20 days: active minutes, with the Uth VO2max estimate
+                day['load'] = dict(cls.LOAD, value=cls.MINS[i % 7])
+                day['extras'] = {'noop': {'vo2max_est': 50.0 + i % 3}}
+        c.scales = {'readiness': {'label': 'Charge', 'min': 0, 'max': 100}, 'sleep_score': None, 'load': cls.LOAD}
+        cls.srv = serve(c.handler())
+        sys.path.insert(0, str(ROOT / 'app'))
+        import server
+        cls.S = S = importlib.reload(server)
+        cls.saved = (S.GRANTS_FILE, S.ENV_SOURCES, S.DATA, S.KNOWN)
+        cls.tmp = Path(tempfile.mkdtemp())
+        S.DATA = cls.tmp
+        S.GRANTS_FILE, S.ENV_SOURCES = '/nonexistent', [['wizard-noop', f'http://127.0.0.1:{cls.srv.server_address[1]}']]
+        S.KNOWN = [dict(k, base='http://127.0.0.1:9') for k in cls.saved[3]]
+        S.pull_all(force=True)
+        cls.app = serve(S.Handler)
+        cls.port = cls.app.server_address[1]
+        S.TRUSTED_HOSTS.add(f'127.0.0.1:{cls.port}')
+
+    @classmethod
+    def tearDownClass(cls):
+        S = cls.S
+        S.GRANTS_FILE, S.ENV_SOURCES, S.DATA, S.KNOWN = cls.saved
+        cls.app.shutdown(); cls.srv.shutdown()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.S.sex_setting(clear=True)
+        self.S.birth_date(clear=True)
+
+    def test_vo2max_age_from_friend_medians(self):
+        age = self.S.vo2max_age
+        self.assertEqual(age(48.0, 'male'), 25.0)          # the 20-29 median
+        self.assertEqual(age(32.6, 'male'), 55.0)
+        self.assertEqual(age(35.2, 'male'), 50.0)          # half way between the 40s and 50s medians
+        self.assertEqual(age(26.7, 'female'), 45.0)
+        self.assertEqual(age(70, 'male'), 20.0)            # kept within 20-90
+        self.assertEqual(age(5, 'female'), 90.0)
+        self.assertIsNone(age(40, None))
+
+    def test_week_vo2max_trends_and_profile(self):
+        f = self.S.fitness()
+        self.assertEqual(f['week']['minutes'], sum(self.MINS))      # the last 7 days, all minute days
+        self.assertEqual(f['week']['goal'], 150)
+        self.assertEqual(f['week']['text'], f'This week {sum(self.MINS)} of 150 active minutes')
+        self.assertTrue(f['week']['reached'])
+        v = f['vo2max']
+        self.assertEqual((v['value'], v['kind'], v['days']), (51.0, 'estimate', 20))   # median of 50/51/52 over the minute days
+        self.assertIsNone(v['age'])
+        self.assertEqual(v['needs'], ['sex'])
+        self.assertIn('not a lab test', v['note'])
+        self.assertEqual(f['resting_hr']['text'], f"Resting heart rate {round(f['resting_hr']['avg7'])} bpm, 7-day average")
+        self.assertTrue(f['hrv']['text'].startswith('HRV (RMSSD) ') and f['hrv']['text'].endswith(' ms, 7-day average'))
+        self.assertEqual(len(f['hrv']['series']), 30)
+        self.assertNotIn('recovery', f['text'].lower())
+        code, b = http(self.port, 'POST', '/api/fitness/profile', {'sex': 'female', 'birth_date': '1986-03-01'})
+        self.assertEqual(code, 200, b)
+        f = json.loads(b)['fitness']
+        self.assertEqual(f['vo2max']['age'], 20.0)
+        self.assertEqual(f['vo2max']['needs'], [])
+        self.assertEqual(http(self.port, 'POST', '/api/fitness/profile', {'sex': 'robot'})[0], 400)
+        code, b = http(self.port, 'GET', '/api/fitness')
+        self.assertEqual(json.loads(b)['sex'], 'female')
+
+    def test_combined_biological_age_only_with_both(self):
+        S = self.S
+        none = S.combined_age({'available': False}, {'age': 40.0})
+        self.assertFalse(none['available'])
+        self.assertNotIn('age', none)
+        both = S.combined_age({'available': True, 'biological_age': 33.0}, {'age': 41.0})
+        self.assertEqual((both['age'], both['phenoage'], both['vo2max_age']), (37.0, 33.0, 41.0))
+        self.assertIn('PhenoAge 33 and VO2max age 41', both['text'])
+        self.assertIn('combined_age', S.blood_info())
+        r = S.rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'health_biological_age', 'arguments': {}}})
+        self.assertIn('combined', json.loads(r['result']['content'][0]['text']))
+
+    def test_minutes_read_as_minutes_and_scales_never_mix(self):
+        S = self.S
+        s = S.daily_summary()
+        self.assertIn(f'{self.MINS[29 % 7]} active minutes', s['text'])
+        self.assertNotIn('strain', s['text'].lower())
+        old = S._read(S._view({}), limit=30, newest_first=False)[0]['load']
+        self.assertEqual((old['label'], old.get('unit')), ('Strain', None))     # an old day keeps its own scale
+        t = S.trends({'days': '30'})
+        loads = [x['load'] for x in t['series']]
+        self.assertEqual(loads[:10], [None] * 10)                               # active minutes start on their first day
+        self.assertEqual(loads[10:17], [self.MINS[i % 7] for i in range(10, 17)])
+        desc = next(x for x in S.tools() if x['name'] == 'health_daily_summary')['description']
+        self.assertIn("unit 'min'", desc)
+        tile = S._activity_tile(S._read(S._view({}), limit=1)[0]['date'], {d['date']: d for d in S.days_list({})['days']},
+                                None)
+        self.assertNotIn('.', tile['value'])

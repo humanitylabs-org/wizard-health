@@ -219,6 +219,16 @@
     return { id: ('day-' + o.date).replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 128), title: ('Health: ' + (o.label || o.date)).slice(0, 200), message: L.join('\n').slice(0, 32000) };
   }
 
-  const W = { num, recBand, REC_WORD, sleepBand, SLEEP_WORD, actWord, TARGET, targets, targetText, actMatch, actGuide, MATCH_SAY, matchSay, REC_SAY, TITLE, title, sleepSay, needGloss, recoveryVsSleep, contrast, betterInk, dayContext };
+  // #28: the week's active minutes against the source's weekly goal (WHO 150). `loads` are the 7 days up to the shown day,
+  // newest first (null = no record). Only loads counted in minutes add up; null unless the newest load has a week_goal.
+  const isMin = L => !!L && /^(min|mins|minutes)$/i.test(String(L.unit || '').trim());
+  function weekMinutes(loads, past) {
+    const have = loads.filter(L => L && num(L.value)), last = have[0];
+    if (!isMin(last) || !num(last.week_goal) || last.week_goal <= 0) return null;
+    const v = Math.round(have.filter(isMin).reduce((t, L) => t + L.value, 0));
+    return { v, goal: last.week_goal, text: (past ? 'That week ' : 'This week ') + v + ' of ' + last.week_goal + ' active minutes' };
+  }
+
+  const W = { num, isMin, weekMinutes, recBand, REC_WORD, sleepBand, SLEEP_WORD, actWord, TARGET, targets, targetText, actMatch, actGuide, MATCH_SAY, matchSay, REC_SAY, TITLE, title, sleepSay, needGloss, recoveryVsSleep, contrast, betterInk, dayContext };
   if (typeof module === 'object' && module.exports) module.exports = W; else root.HealthWords = W;
 })(typeof window !== 'undefined' ? window : globalThis);

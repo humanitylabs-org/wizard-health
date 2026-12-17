@@ -685,6 +685,37 @@
           }
         }
       }
+    },
+    "/api/fitness": {
+      "get": {
+        "summary": "Fitness (#28): week active minutes vs the WHO goal, VO2max 30-day median and VO2max age (FRIEND norms), resting HR and HRV 7-day averages with 30-day series, combined biological age (mean of PhenoAge and VO2max age)",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "source id, default: the source Health shows"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/fitness/profile": {
+      "post": {
+        "summary": "Set the sex for the VO2max age norms {sex: male|female} (and optionally birth_date)",
+        "responses": {
+          "200": {
+            "description": "Saved"
+          }
+        }
+      }
     }
   }
 }

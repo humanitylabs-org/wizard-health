@@ -17,6 +17,7 @@
   <script defer src="words.js"></script>
   <script defer src="app.js"></script>
   <script defer src="blood.js"></script>
+  <script defer src="fitness.js"></script>
 </head>
 <body>
   <div class="wz-app hl-app">
@@ -59,6 +60,8 @@
         <!-- One legend for all three graphs: the same green / yellow / red everywhere, in plain words -->
         <p class="hl-legend" id="legend" role="img"></p>
       </section>
+      <!-- Fitness (#28): VO2max and its age, resting heart rate and HRV lines. Wide: under the panels; narrow: under Recovery & sleep. Filled by fitness.js -->
+      <section id="fitness" class="hl-blood hl-fit" aria-label="Fitness" hidden></section>
       <!-- Blood results (switch blood-results, #22): biological age, each marker over time, what to ask the lab for. Filled by blood.js -->
       <section id="blood" class="hl-blood" aria-label="Blood results" hidden></section>
     </main>
@@ -80,6 +83,8 @@
       <div class="hl-fval"><b class="fnum"></b><small class="fof"></small><span class="hl-chip fchip" hidden></span></div>
       <div class="hl-abar fgoal" role="img" hidden><div class="hl-atrack"><i class="hl-azone"></i><i class="hl-amark"></i></div><div class="hl-aticks"></div></div>
       <p class="hl-say fsay"></p>
+      <!-- Activity with a weekly goal (WHO 150 active minutes): the 7 days up to the shown day (#28) -->
+      <div class="hl-week fweek" role="img" hidden><small class="wtxt"></small><div class="hl-wtrack"><i></i></div></div>
       <div class="hl-stbar fstages" role="img" hidden></div>
       <dl class="hl-kv fkv"></dl>
       <small class="hl-from ffrom" hidden></small>
