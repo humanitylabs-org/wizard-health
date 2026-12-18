@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s tests"""
 import base64
 import datetime as dt
 import importlib
+import importlib.util
 import json
 import os
 import shutil
@@ -1846,3 +1847,52 @@ class FitnessTest(unittest.TestCase):
         tile = S._activity_tile(S._read(S._view({}), limit=1)[0]['date'], {d['date']: d for d in S.days_list({})['days']},
                                 None)
         self.assertNotIn('.', tile['value'])
+
+
+class PackagingTest(unittest.TestCase):
+    """wizard-os#1711: Health ships as source (the box mounts the repo at /app); no inline payload in the compose."""
+
+    def load(self):
+        spec = importlib.util.spec_from_file_location('health_package', ROOT / 'tools/package.py')
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def copy(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        for name in ['wizard.md', 'runtipi/docker-compose.yml', 'app/server.py', 'openapi.json', 'web/index.html',
+                     'web/app.js']:
+            (d / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / name, d / name)
+        return d
+
+    def test_repo_recipe_is_source(self):
+        mod = self.load()
+        self.assertEqual(mod.problems(), [])
+        compose = (ROOT / 'runtipi/docker-compose.yml').read_text()
+        self.assertLess(len(compose.encode()), 2000)
+        self.assertIn('${APP_SOURCE_DIR}:/app:ro', compose)
+
+    def test_inline_payload_or_inline_manifest_fails(self):
+        mod = self.load()
+        d = self.copy()
+        p = d / 'runtipi/docker-compose.yml'
+        p.write_text(p.read_text().replace("    - /app/app/server.py\n",
+                                           "    - -c\n    - \"import base64;exec(base64.b64decode('" + 'A' * 5000 + "'))\"\n"))
+        m = d / 'wizard.md'
+        m.write_text(m.read_text().replace('  package: source\n', ''))
+        bad = '\n'.join(mod.problems(d))
+        self.assertIn('inline code', bad)
+        self.assertIn('limit', bad)
+        self.assertIn('package: source', bad)
+        self.assertIn('/app/app/server.py', bad)
+
+    def test_hardening_kept(self):
+        mod = self.load()
+        d = self.copy()
+        p = d / 'runtipi/docker-compose.yml'
+        p.write_text(p.read_text().replace('    read_only: true\n', '').replace('@sha256:', ':x'))
+        bad = '\n'.join(mod.problems(d))
+        self.assertIn('read_only', bad)
+        self.assertIn('sha256', bad)
