@@ -11,6 +11,7 @@ license: MIT
 icon: icon.png
 source: https://github.com/oscarhenrycollins/wizard-health
 runtime:
+  package: source
   kind: runtipi
   config: runtipi/config.json
   compose: runtipi/docker-compose.yml

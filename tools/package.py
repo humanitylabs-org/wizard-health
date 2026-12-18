@@ -1,90 +1,59 @@
-"""Package: run `wam package-inline .`, then apply this app's runtime specifics (port, private data dir, pinned base
-image) and pack the inline payload with xz (lzma: stdlib, present in the pinned python image). Run from the repo root:
-python3 tools/package.py   (verify: --check)
+"""Check the Runtipi recipe. Run from the repo root: python3 tools/package.py   (same as --check)
 
-Why xz (0.20, #22): Linux refuses one exec argument over 128 KiB and wam stops at 120 KB. Health's files passed that
-with zlib; xz packs the same files about 13% smaller. When wam itself refuses (its own zlib pack is over its limit), the
-payload is swapped into the current compose in place, so everything else stays as wam last wrote it."""
-import base64
-import json
-import lzma
+Health ships as `runtime.package: source` (wizard-os#1711): the box copies this repo at its pinned commit and mounts
+it read-only at /app, and the container runs `python /app/app/server.py` from there. Nothing is packed into the
+compose any more, so there is no `wam package-inline` step: the inline payload had grown to 114,770 bytes, close to
+Linux's 128 KiB limit on one exec argument and wam's 120 KB stop. This script only checks that the compose keeps the
+source shape and the hardening, so a later edit can't quietly bring an inline payload back. Stdlib only (CI has no
+yaml)."""
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
-APP = 'wizard-health'
-LIMIT = 120000
-PAT = re.compile(r"json\.loads\(base64\.b64decode\('([A-Za-z0-9+/=]+)'\)\)")
-ZPAT = re.compile(r"json\.loads\(zlib\.decompress\(base64\.b64decode\('([A-Za-z0-9+/=]+)'\)\)\)")
-XPAT = re.compile(r"json\.loads\(lzma\.decompress\(base64\.b64decode\('([A-Za-z0-9+/=]+)'\)\)\)")
-IMPORT = 'import base64,json,pathlib,runpy'
+LIMIT = 4096        # the whole recipe; a packed payload would be ~100x this
+IMAGE = re.compile(r'^    image: python:3\.12-alpine@sha256:[0-9a-f]{64}$', re.M)
+NEEDED = [          # lines the main service must keep, each exactly once
+    'services:\n  wizard-health:\n',
+    '    user: 1000:1000\n',
+    '    read_only: true\n',
+    '    working_dir: /app\n',
+    '    command:\n    - python\n    - /app/app/server.py\n',
+    "      PYTHONDONTWRITEBYTECODE: '1'\n",
+    "      PORT: '8826'\n",
+    '      DATA_DIR: /data/private\n',
+    '    volumes:\n    - ${APP_SOURCE_DIR}:/app:ro\n    - ${APP_DATA_DIR}/data:/data\n',
+    '    tmpfs:\n    - /tmp\n',
+    '    init: true\n',
+    '      internal_port: 8826\n',
+]
 
 
-def source_files():
-    """The files wam ships: the server, the API spec and every file of the view (wam builder_assets.package_inline)."""
-    view = sorted('web/' + p.name for p in (root / 'web').iterdir() if p.is_file() and not p.name.startswith('.'))
-    return {p: (root / p).read_text() for p in ['app/server.py', 'openapi.json'] + view}
+def problems(base=root):
+    """Every way the recipe left the source shape, as plain lines; empty when it is right."""
+    out = []
+    compose = (base / 'runtipi/docker-compose.yml').read_text()
+    if len(compose.encode()) > LIMIT:
+        out.append(f'docker-compose.yml is {len(compose.encode())} bytes (limit {LIMIT}): no inline payload')
+    if re.search(r'^\s*- -c\s*$|b64decode', compose, re.M):
+        out.append('docker-compose.yml runs inline code (python -c / base64): Health ships as source')
+    if not IMAGE.search(compose):
+        out.append('image must be python:3.12-alpine pinned by @sha256')
+    out += [f'docker-compose.yml lacks: {line.strip()!r}' for line in NEEDED if compose.count(line) != 1]
+    manifest = (base / 'wizard.md').read_text().split('\n---', 1)[0]
+    if not re.search(r'^runtime:\n(?:  .*\n)*?  package: source$', manifest, re.M):
+        out.append('wizard.md runtime: needs package: source')
+    for name in ['app/server.py', 'openapi.json', 'web/index.html', 'web/app.js']:
+        if not (base / name).is_file():
+            out.append(f'{name} missing: the box runs straight from the repo')
+    return out
 
 
-def with_xz(t, m):
-    raw = json.dumps(source_files(), sort_keys=True).encode()
-    blob = base64.b64encode(lzma.compress(raw, preset=9 | lzma.PRESET_EXTREME)).decode()
-    t = t[:m.start()] + f"json.loads(lzma.decompress(base64.b64decode('{blob}')))" + t[m.end():]
-    for old in (IMPORT + ',zlib', IMPORT + ',lzma', IMPORT):
-        if old in t:
-            return t.replace(old, IMPORT + ',lzma', 1)
-    raise SystemExit('package template changed: import line not found')
-
-
-if '--check' in sys.argv:
-    import yaml
-    compose = yaml.safe_load((root / 'runtipi/docker-compose.yml').read_text())
-    command = compose['services'][APP]['command'][-1]
-    assert len(command.encode()) < LIMIT, 'inline runtime argument exceeds safe size'
-    m = XPAT.search(command)
-    assert m, 'xz inline payload missing'
-    assert command.startswith(IMPORT + ',lzma\n'), 'lzma import missing'
-    files = json.loads(lzma.decompress(base64.b64decode(m.group(1))))
-    for name, text in files.items():
-        assert (root / name).read_text() == text, f'stale packaged source: {name}'
-    assert set(files) == set(source_files()), 'packaged file list differs from the source'
-    assert 'app/server.py' in files and 'web/app.js' in files
-    compile(command, '<inline>', 'exec')
-    print(f'PASS: {len(files)} embedded runtime files match source; argument {len(command.encode())} bytes')
-    raise SystemExit(0)
-
-p = root / 'runtipi' / 'docker-compose.yml'
-before = p.read_text()
-run = subprocess.run(['wam', 'package-inline', str(root)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-t = p.read_text()
-if run.returncode:
-    if 'even packed' not in run.stderr or t != before:
-        sys.stderr.write(run.stderr)
-        raise SystemExit('wam package-inline failed')
-    m = XPAT.search(t) or ZPAT.search(t)          # wam's own pack is too big: swap the payload in place
-    if not m:
-        raise SystemExit('package template changed: inline payload not found')
-    t = with_xz(t, m)
-else:
-    m = PAT.search(t) or ZPAT.search(t)
-    if not m:
-        raise SystemExit('package template changed: inline payload not found')
-    t = with_xz(t, m)
-    swaps = [
-        ('    image: python:3.12-alpine\n',
-         '    image: python:3.12-alpine@sha256:1b668429b3511ab407d8e00648891631b0b1a4d7e15e3ca70f38ab5b91ad4ab4\n    pids_limit: 64\n'),
-        ("      PORT: '8799'\n", "      PORT: '8826'\n      BIND: 0.0.0.0\n      PYTHONDONTWRITEBYTECODE: '1'\n"),
-        ('      DATA_DIR: /data\n', '      DATA_DIR: /data/private\n'),
-    ]
-    for old, new in swaps:
-        if t.count(old) != 1:
-            raise SystemExit(f'package template changed; expected one {old.strip()!r}, found {t.count(old)}')
-        t = t.replace(old, new)
-    t = t.replace('internal_port: 8799', 'internal_port: 8826')
-blob = XPAT.search(t).group(1)
-assert '/data/private' in t and '@sha256:' in t and '8799' not in t.replace(blob, ''), 'port/data swaps incomplete'
-assert max(map(len, t.splitlines())) < LIMIT, 'inline payload too large'
-p.write_text(t)
-print('packaged', p.relative_to(root), f'({len(source_files())} files, {len(blob)} b64 bytes, xz)')
+if __name__ == '__main__':
+    bad = problems()
+    for line in bad:
+        print('FAIL:', line, file=sys.stderr)
+    if bad:
+        raise SystemExit(1)
+    size = len((root / 'runtipi/docker-compose.yml').read_bytes())
+    print(f'PASS: source recipe ({size} byte compose, runs /app/app/server.py from the read-only source mount)')

@@ -24,4 +24,4 @@ Health is useful with no wearable at all. **Log a day** (on the empty screen, th
 
 ## Development
 
-`python3 -m unittest discover -s tests` runs the tests against two fake connectors. `python3 tools/package.py` refreshes the inline Runtipi payload; `python3 tools/package.py --check` verifies it.
+`python3 -m unittest discover -s tests` runs the tests against two fake connectors. Health ships as source (`runtime.package: source`): a box mounts this repo at its pinned commit read-only at `/app` and runs `python /app/app/server.py`, so there is nothing to package after a code change. `python3 tools/package.py` checks the Runtipi recipe keeps that shape.
