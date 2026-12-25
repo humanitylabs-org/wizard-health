@@ -48,8 +48,15 @@
   //  green: inside the target, or below it on a Run down day (rest is right);
   //  yellow: below the target ("Room to push", never red), or up to the slack above ("A bit much");
   //  red: more than the slack above ("Too much for today").
+  //  no colour: the source went quiet before the day was over (load.incomplete, set by the server, #36), so there is no
+  //  verdict yet, unless more effort cannot change it (already over the target, or the daily goal reached).
   // The value is rounded to one decimal first, as the screen shows it, so the colour matches the number.
   function actMatch(strain, score, load) {
+    const m = verdict(strain, score, load), inc = load && load.incomplete;
+    if (!m || !inc || m.side === 'over' || (m.goal && m.side === 'in')) return m;
+    return Object.assign(m, { band: null, side: 'open', word: 'Incomplete', source: inc.source });
+  }
+  function verdict(strain, score, load) {
     const r = recBand(score), t = targets(load);
     // A logged or imported day with no feeling (#9): judged against the daily goal (30 active minutes), never red.
     const goal = load && typeof load === 'object' && num(load.goal) ? load.goal : null;
@@ -73,6 +80,7 @@
   function matchSay(m, score, past) {
     const S = MATCH_SAY[past ? 'past' : 'now'];
     if (!m) return '';
+    if (m.side === 'open') return (m.source || 'Your wearable') + ' has not sent the rest of ' + (past ? 'that' : 'the') + ' day.';
     if (m.goal) return m.side === 'in' ? 'You reached the daily goal of ' + m.goal + ' active minutes.'
       : m.left + (past ? ' minutes short of' : ' minutes to go to') + ' the daily goal of ' + m.goal + '.';
     if (m.side === 'in') return recBand(score) === 'lo' && num(score) ? S.rest : S.in;
@@ -92,7 +100,8 @@
     const f = x => { const y = whole ? Math.round(x) : Math.round(x * 10) / 10; return Number.isInteger(y) ? String(y) : y.toFixed(1); };
     const max = Math.max(num(t.max) ? t.max : hi + 2 * t.slack, hi, v);
     let text;
-    if (m.side === 'under') text = past ? f(lo - v) + ' short of your target.' : f(lo - v) + ' to go to reach your target.';
+    if (m.side === 'open') text = matchSay(m, score, past) + (r === 'lo' && !past ? ' Rest day: stay under ' + f(hi) + '.' : '');
+    else if (m.side === 'under') text = past ? f(lo - v) + ' short of your target.' : f(lo - v) + ' to go to reach your target.';
     else if (m.side === 'over') text = past ? f(v - hi) + ' over your target.' : m.band === 'lo' ? f(v - hi) + ' over your target. Stop for today.' : f(v - hi) + ' over your target. Take it easy.';
     else if (r === 'lo') text = past ? 'Rest was right that day.' : 'Rest is right today. Stay under ' + f(hi) + '.';
     else if (past) text = 'Inside your target.';

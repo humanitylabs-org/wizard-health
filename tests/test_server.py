@@ -39,6 +39,11 @@ def make_day(date, i, label='Strain', mx=21, provider='whoop'):
             'extras': {provider: {'note': 'fake'}}}
 
 
+def iso_now():
+    """A last_sync of right now."""
+    return dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+
+
 class Connector:
     """A fake contract connector: status + days with paging and a changed_since cursor."""
 
@@ -693,7 +698,7 @@ class MultiSourceTest(unittest.TestCase):
         self.assertTrue(all(d['activity_match'] is None for d in days))          # no recovery: grey, never invented
         self.assertEqual(S.daily_summary()['no_readiness_from'], 'Fitbit')
         # with WHOOP as main: Fitbit's own records still judged on Fitbit's targets when a day's load is filled from it
-        ld = days[0]['load']
+        ld = days[1]['load']   # a finished day (the newest one stopped syncing mid-day: Incomplete, #36)
         self.assertEqual(S.activity_match(30, 80, ld)['word'], 'Right amount')    # Ready: 22-45
         self.assertEqual(S.activity_match(55, 80, ld)['word'], 'A bit much')      # up to 15 over
         self.assertEqual(S.activity_match(61, 80, ld)['word'], 'Too much for today')
@@ -1219,6 +1224,21 @@ class WordsTest(unittest.TestCase):
         self.assertEqual(S(16, 50, False), 'A little more than your body is ready for.')
         self.assertEqual(S(3, 20, False), 'Taking it easy is right today.')
         self.assertEqual(self.run_js("[W.targetText('hi'), W.targetText('md'), W.targetText('lo')]"), ['14\u201318', '10\u201314', 'under 10'])
+
+    def test_incomplete_day_has_no_verdict(self):
+        # #36: the source went quiet mid-day (load.incomplete from the server): grey and "Incomplete", never "Right amount"
+        L = "{label: 'Active minutes', unit: 'min', scale_max: 200, targets: {high: [22, 150], medium: [22, 90], low: [0, 45]}, over_margin: 60, goal: 22, incomplete: {source: 'NOOP'}}"
+        m = self.run_js(f"W.actMatch(0, 23, {L})")
+        self.assertEqual((m['band'], m['side'], m['word']), (None, 'open', 'Incomplete'))
+        G = lambda v, r, past='false': self.run_js(f"W.actGuide({v}, {r}, {L}, {past})")
+        self.assertEqual(G(0, 23)['text'], 'NOOP has not sent the rest of the day. Rest day: stay under 45.')
+        self.assertEqual(G(0, 23, 'true')['text'], 'NOOP has not sent the rest of that day.')
+        self.assertEqual(G(5, 80)['text'], 'NOOP has not sent the rest of the day.')
+        self.assertEqual(self.run_js(f"W.actMatch(120, 23, {L})")['word'], 'Too much for today')
+        self.assertEqual(self.run_js(f"W.actMatch(30, null, {L})")['word'], 'Goal reached')
+        self.assertEqual(self.run_js(f"W.matchSay(W.actMatch(5, null, {L}), null, false)"), 'NOOP has not sent the rest of the day.')
+        self.assertIn('Activity: 0 active minutes (Incomplete, target under 45 from recovery). NOOP has not sent the rest of the day.',
+                      self.run_js(f"W.dayContext({{load: Object.assign({L}, {{value: 0}}), readiness: {{score: 23}}}}, {{date: '2026-12-25'}})")['message'])
 
     def test_activity_daily_goal(self):
         # #9: a logged or imported day with active minutes but no feeling is judged against the daily goal, never red
@@ -1830,6 +1850,63 @@ class FitnessTest(unittest.TestCase):
         self.assertIn('combined_age', S.blood_info())
         r = S.rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'health_biological_age', 'arguments': {}}})
         self.assertIn('combined', json.loads(r['result']['content'][0]['text']))
+
+    def newest(self, minutes, charge, last_sync, now):
+        """The newest day as a box answers it, with that many minutes and Charge, the last push and the clock set."""
+        S, c, d = self.S, self.noop, END.isoformat()
+        kept = c.days[d], c.last_sync, S._now
+        rec = c.days[d][0]
+        c.change(d, load=dict(rec['load'], value=minutes), readiness=dict(rec['readiness'], score=charge))
+        c.last_sync, S._now = last_sync, lambda: dt.datetime.fromisoformat(now)
+        try:
+            S.pull_all(force=True)
+            return S.daily_summary(), S.days_list({})['days']
+        finally:
+            c.last_sync, S._now = kept[1], kept[2]
+            c.change(d, **{k: v for k, v in kept[0][0].items() if k != 'date'})
+            c.last_sync = kept[1]
+            S.pull_all(force=True)
+
+    def test_rest_day_never_reads_as_a_goal_reached(self):
+        # #36: 0 active minutes on Charge 23 read like the daily 22 was passed
+        s, days = self.newest(0, 23, '2026-10-20T18:30:00.000Z', '2026-10-20T19:00:00+00:00')
+        m = s['activity_match']
+        self.assertEqual((m['word'], m['colour'], m['rest'], m['daily_goal_reached'], m['incomplete']), ('Right amount', 'green', True, False, False))
+        self.assertEqual(s['activity_say'], 'Rest day: 0 active minutes, stay under 45.')
+        self.assertIn('Rest day: 0 active minutes, stay under 45', s['text'])
+        self.assertEqual(days[0]['activity_match'], m)
+        s, _ = self.newest(0, 23, '2026-10-22T18:30:00.000Z', '2026-10-22T19:00:00+00:00')       # a day long over is not 'today'
+        self.assertEqual(s['activity_say'], 'Rest day: 0 active minutes, under 45.')
+        s, _ = self.newest(30, 50, '2026-10-20T18:30:00.000Z', '2026-10-20T19:00:00+00:00')
+        self.assertEqual((s['activity_match']['rest'], s['activity_match']['daily_goal_reached']), (False, True))
+        self.assertEqual(s['activity_say'], '30 active minutes, inside the target 22-90 for today.')
+        s, _ = self.newest(10, 50, '2026-10-20T18:30:00.000Z', '2026-10-20T19:00:00+00:00')
+        self.assertEqual(s['activity_say'], '10 active minutes, 12 short of the target 22-90 for today.')
+        s, _ = self.newest(50, 23, '2026-10-20T18:30:00.000Z', '2026-10-20T19:00:00+00:00')
+        self.assertEqual(s['activity_say'], '50 active minutes, 5 over the limit of 45 for today.')
+
+    def test_a_day_cut_off_by_a_quiet_source_is_incomplete(self):
+        # #36: NOOP had not pushed for 11 hours, yet the morning was judged as the whole day
+        cut, now = '2026-10-20T08:00:00.000Z', '2026-10-20T19:00:00+00:00'
+        s, days = self.newest(0, 23, cut, now)
+        m = s['activity_match']
+        self.assertEqual((m['word'], m['colour'], m['side'], m['incomplete'], m['daily_goal_reached']), ('Incomplete', None, 'open', True, False))
+        self.assertEqual(s['activity_say'], 'Incomplete: NOOP has not sent the rest of the day, last synced 11 hours ago. '
+                                            'So far 0 active minutes, target under 45.')
+        self.assertEqual(days[0]['activity_match'], m)
+        self.assertFalse(any(d['activity_match']['incomplete'] for d in days[1:] if d['activity_match']))   # finished days keep theirs
+        tile = self.S._activity_tile(days[0]['date'], {d['date']: d for d in days}, None)      # the morning report's tile
+        self.assertEqual((tile['word'], tile['tone']), ('Incomplete', 'grey'))
+        self.assertEqual(self.newest(5, 80, cut, now)[0]['activity_match']['word'], 'Incomplete')           # too early for Room to push
+        self.assertEqual(self.newest(120, 23, cut, now)[0]['activity_match']['word'], 'Too much for today')  # more cannot undo this
+        self.assertFalse(self.newest(0, 23, '2026-10-20T17:00:00.000Z', now)[0]['activity_match']['incomplete'])   # 2 h is not quiet
+        self.assertFalse(self.newest(0, 23, '2026-10-21T13:00:00.000Z', '2026-10-22T08:00:00+00:00')[0]['activity_match']['incomplete'])  # synced after the day
+        # it syncs, but the band has sent no night for over 36 hours (battery out)
+        S, info = self.S, {'sources': [{'id': 'w', 'name': 'WHOOP', 'state': 'stale', 'last_sync': iso_now(), 'latest_date': '2026-10-20', 'latest_night': '2026-10-18'}]}
+        day = {'date': '2026-10-20', 'source': 'w', 'origins': {}, 'load': {'value': 0.1, 'max': 21}}
+        self.assertEqual(S.mark_incomplete([day], info)[0]['load']['incomplete']['source'], 'WHOOP')
+        info['sources'][0].update(state='connected', latest_night='2026-10-20')
+        self.assertNotIn('incomplete', S.mark_incomplete([day], info)[0]['load'])
 
     def test_minutes_read_as_minutes_and_scales_never_mix(self):
         S = self.S

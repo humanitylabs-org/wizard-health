@@ -1382,15 +1382,19 @@ def activity_match(strain, score, load=None):
     (WHOOP 0-21: Ready 14-18, So-so 10-14, Run down under 10; other scales the same fractions of scale_max, or the
     source's own targets). Green inside the target (or below it on a Run down day); yellow up to the slack (3 on
     WHOOP's scale) above ('A bit much') or anywhere below ('Room to push'); red more than the slack above ('Too much
-    for today'). Under-doing is never red. None when either value is missing or the load has no scale."""
+    for today'). Under-doing is never red. None when either value is missing or the load has no scale.
+    `rest` marks a Run down day inside its target; `daily_goal_reached` compares with the source's own daily goal (None
+    without one), so 'Right amount' is never read as a goal passed. A load marked incomplete (mark_incomplete) gets no
+    verdict unless it is already settled: more effort cannot undo 'over' or a reached goal (#36)."""
     r = _rec_band(score)
     t = load_targets(load)
     goal = (load or {}).get('goal') if isinstance(load, dict) else None
     if _num(strain) and not r and _num(goal):       # a logged or imported day with no feeling: the daily goal (#9)
         v = round(strain * 10) / 10
         b, side, word = ('hi', 'in', 'Goal reached') if v >= goal else ('md', 'under', 'Room to push')
-        return {'colour': _LIGHT[b], 'word': word, 'side': side, 'strain': v, 'target': f'{goal:g}+',
-                'target_low': goal, 'target_high': None, 'scale_max': load.get('scale_max'), 'target_from': 'goal'}
+        return _open_if_incomplete({'colour': _LIGHT[b], 'word': word, 'side': side, 'strain': v, 'target': f'{goal:g}+',
+                                    'target_low': goal, 'target_high': None, 'scale_max': load.get('scale_max'), 'target_from': 'goal',
+                                    'rest': False, 'daily_goal_reached': v >= goal}, load, settled=side == 'in')
     if not _num(strain) or not r or not t:
         return None
     v, (lo, hi) = round(strain * 10) / 10, t[r]
@@ -1402,9 +1406,59 @@ def activity_match(strain, score, load=None):
         b, side, word = 'hi', 'in', 'Right amount'
     else:
         b, side, word = 'md', 'under', 'Room to push'
-    return {'colour': _LIGHT[b], 'word': word, 'side': side, 'strain': v,
-            'target': _target_text(r, t), 'target_low': lo, 'target_high': hi,
-            'scale_max': t['scale_max'], 'target_from': t['from']}
+    return _open_if_incomplete({'colour': _LIGHT[b], 'word': word, 'side': side, 'strain': v,
+                                'target': _target_text(r, t), 'target_low': lo, 'target_high': hi,
+                                'scale_max': t['scale_max'], 'target_from': t['from'], 'rest': r == 'lo' and side == 'in',
+                                'daily_goal_reached': v >= goal if _num(goal) else None}, load, settled=side == 'over')
+
+
+def _open_if_incomplete(match, load, settled):
+    incomplete = bool(isinstance(load, dict) and load.get('incomplete'))
+    if incomplete and not settled:
+        match.update(colour=None, word='Incomplete', side='open')
+    return dict(match, incomplete=incomplete)
+
+
+def mark_incomplete(days, info):
+    """#36: a source that went quiet mid-day has only sent part of its newest day, so that day's load carries
+    `incomplete` {source, last_sync}. Two signs: it has not synced for STALE_HOURS and its last sync was before the
+    day was over (12:00 UTC the next day, when it is over in every time zone); or it syncs but its device has sent
+    no night for DATA_STALE_HOURS (battery out). A logged or imported day is never incomplete."""
+    srcs = {s['id']: s for s in info['sources'] if not s.get('local')}
+    out = []
+    for d in days:
+        s = srcs.get((d.get('origins') or {}).get('load') or d.get('source'))
+        if s and _present('load', d.get('load')) and d['date'] == s.get('latest_date'):
+            over = dt.datetime.fromisoformat(d['date']).replace(tzinfo=dt.timezone.utc) + dt.timedelta(hours=36)
+            quiet = _ago(s.get('last_sync'))
+            cut_off = STALE_HOURS * 3600 < quiet < 1e12 and _now() - dt.timedelta(seconds=quiet) < over
+            silent = s.get('state') == 'stale' and (s.get('latest_night') or d['date']) < d['date'] and quiet <= STALE_HOURS * 3600
+            if cut_off or silent:
+                d = dict(d, load=dict(d['load'], incomplete={'source': s['name'], 'last_sync': s.get('last_sync')}))
+        out.append(d)
+    return out
+
+
+def activity_say(match, load, past=False):
+    """The day's activity in one sentence an alert can send as it is (#36), or None without a verdict."""
+    if not match:
+        return None
+    words, hi = _load_words(load, match['strain']), match['target_high']
+    f = (lambda x: f'{round(x)}') if _is_min(load) else (lambda x: f'{_clean(x):g}')
+    day = 'that day' if past else 'today'
+    if match['side'] == 'open':
+        inc = load['incomplete']
+        quiet = _ago(inc.get('last_sync'))
+        when = f', last synced {round(quiet / 3600)} hours ago' if STALE_HOURS * 3600 < quiet < 48 * 3600 else ''
+        return (f"Incomplete: {inc['source']} has not sent the rest of {'that' if past else 'the'} day{when}. "
+                f"So far {words}, target {match['target']}")
+    if match['rest']:
+        return f"Rest day: {words}, {'' if past else 'stay '}{match['target']}"
+    if match['side'] == 'over':
+        return f"{words}, {f(match['strain'] - hi)} over the limit of {hi:g} for {day}"
+    if match['side'] == 'under':
+        return f"{words}, {f(match['target_low'] - match['strain'])} short of the target {match['target']} for {day}"
+    return f"{words}, inside the target {match['target']} for {day}"
 
 
 def _lights(d):
@@ -1419,11 +1473,6 @@ def _lights(d):
 def _scored(d):
     r = d.get('readiness') or {}
     return r.get('score') is not None and r.get('state', 'scored') == 'scored'
-
-
-def _names():
-    """Source id -> its name, for every source Health knows."""
-    return {s['id']: s['name'] for s in sources_info()['sources']}
 
 
 def _no_score_from(d, info=None):
@@ -1468,7 +1517,7 @@ def daily_summary(args=None):
     rows = _read(view, to=day, limit=4)
     if not rows or (day and rows[0]['date'] != day):
         return dict(base, available=False, day=day, text='No health data for that day yet.' if day else 'No health data synced yet.')
-    d = dict(rows[0])
+    d = mark_incomplete(rows[:1], info)[0]
     d['origins'] = dict(d.get('origins') or {})
     readiness_date = d['date']
     # Readiness is scored after waking; before that the newest day has no score yet. Report the latest scored one.
@@ -1503,9 +1552,14 @@ def daily_summary(args=None):
     sl = d.get('sleep') or {}
     if sl.get('asleep_h') is not None:
         parts.append(f"slept {_hm(sl['asleep_h'])}" + (f" ({lb['sleep_score'].lower()} {sl['score']:g}%)" if sl.get('score') is not None else ''))
-    ld = d.get('load') or {}
+    m = _with_meta(d, names)
+    ld, am = d.get('load') or {}, m['activity_match']
+    said = dict(ld, label=ld.get('label') or lb['load'])
+    # 'today' only for the newest day while it can still be today somewhere (the box does not know the owner's zone)
+    past = d['date'] < max(_view_latest(view), (_now().date() - dt.timedelta(days=1)).isoformat())
+    act_say = activity_say(am, said, past=past)
     if ld.get('value') is not None:
-        parts.append(_load_words(dict(ld, label=ld.get('label') or lb['load'])))
+        parts.append(act_say if am and (am['rest'] or am['side'] == 'open') else _load_words(said))
     if d.get('workouts'):
         parts.append(f"{len(d['workouts'])} workout" + ('s' if len(d['workouts']) != 1 else ''))
     filled = [(k, d['origins'][k]) for k in d.get('filled') or []]
@@ -1518,24 +1572,25 @@ def daily_summary(args=None):
         old = (dt.date.today() - dt.date.fromisoformat(d['date'])).days
     except ValueError:
         old = None
-    m = _with_meta(d, names)
     return dict(base, available=True, day=d['date'], readiness_date=readiness_date, days_old=old,
                 readiness=d.get('readiness'), hrv_ms=d.get('hrv_ms'), resting_hr_bpm=d.get('resting_hr_bpm'),
                 spo2_pct=d.get('spo2_pct'), skin_temp_c=d.get('skin_temp_c'), skin_temp_delta_c=d.get('skin_temp_delta_c'),
                 respiratory_rate=d.get('respiratory_rate'), sleep=d.get('sleep'), load=d.get('load'),
                 calories_kcal=d.get('calories_kcal'), avg_hr_bpm=d.get('avg_hr_bpm'), max_hr_bpm=d.get('max_hr_bpm'),
                 steps=d.get('steps'), workouts=d.get('workouts') or [], weight_kg=d.get('weight_kg'), note=d.get('note'),
-                recovery_colour=m['recovery_colour'], sleep_band=m['sleep_band'], activity_match=m['activity_match'],
-                origins=d['origins'], filled=d.get('filled') or [], source_names=m['source_names'], no_readiness_from=nofrom,
+                recovery_colour=m['recovery_colour'], sleep_band=m['sleep_band'], activity_match=am,
+                activity_say=act_say + '.' if act_say else None, origins=d['origins'],
+                filled=d.get('filled') or [], source_names=m['source_names'], no_readiness_from=nofrom,
                 text=('; '.join(parts) + '.') if parts else 'Not scored yet.')
 
 
 def days_list(args):
     view = _view(args)
     frm, to = _default_range(args, view)
-    names = _names()
+    info = sources_info()
+    names = {s['id']: s['name'] for s in info['sources']}
     return {'source': view[0], 'merged_from': view[1], 'from': frm, 'to': to,
-            'days': [_with_meta(d, names) for d in _read(view, frm, to, _limit(args, 100, 400))]}
+            'days': [_with_meta(d, names) for d in mark_incomplete(_read(view, frm, to, _limit(args, 100, 400)), info)]}
 
 
 # ---- Morning report section (format wizard.report-section/1, see docs/report-section.md) ----
@@ -1689,7 +1744,7 @@ def _activity_tile(day, days, pick):
         note = f'{f(s - hi)} over {tgt}'
     else:
         note = f'target {tgt}'
-    return {'name': 'Activity', 'value': f(s).replace(' min', ''), 'word': am['word'], 'tone': am['colour'], 'note': when + note}
+    return {'name': 'Activity', 'value': f(s).replace(' min', ''), 'word': am['word'], 'tone': am['colour'] or 'grey', 'note': when + note}
 
 
 def report_section(args, now=None):
@@ -2012,7 +2067,7 @@ _RANGE = {'type': 'object', 'properties': dict({'from': {'type': 'string', 'desc
           'additionalProperties': False}
 RO = {'readOnlyHint': True}
 TOOLS = [
-    {'name': 'health_daily_summary', 'description': "The owner's latest day (or a given day) from Health: readiness/recovery score 0-100 with band (high/medium/low), HRV, resting HR, SpO2, skin temp, last night's sleep (hours, stages, score, efficiency, respiratory rate), the day's load on the source's own scale (WHOOP: strain of 21; a load with unit 'min', e.g. NOOP, is active minutes: WHO moderate-equivalent minutes, never strain), calories and workouts, plus a one-line text. Also the screen's one traffic light (green good, yellow okay, red needs attention): recovery_colour; sleep_band (colour, word Enough/A bit short/Short, pct_of_need: green 85%+, yellow 70-85%, red under 70%); activity_match (colour, word Right amount/A bit much/Room to push/Too much for today, target range from that day's recovery: on WHOOP's strain Ready 14-18, So-so 10-14, Run down under 10; a minutes load uses the source's own targets, e.g. 22-150 minutes). Labels come from the source. Omit day for the latest; readiness is scored after waking, so early in the day it reports the latest scored day (readiness_date). With several wearables: `source` is the owner's main source, `origins` maps each metric to the source it came from, `filled` lists metrics taken from another source because the main one had none that day, `source_names` names them, and `no_readiness_from` names the source when it gives no recovery score at all (never invented). Activity targets scale to the source's own load scale (activity_match.scale_max).",
+    {'name': 'health_daily_summary', 'description': "The owner's latest day (or a given day) from Health: readiness/recovery score 0-100 with band (high/medium/low), HRV, resting HR, SpO2, skin temp, last night's sleep (hours, stages, score, efficiency, respiratory rate), the day's load on the source's own scale (WHOOP: strain of 21; a load with unit 'min', e.g. NOOP, is active minutes: WHO moderate-equivalent minutes, never strain), calories and workouts, plus a one-line text. Also the screen's one traffic light (green good, yellow okay, red needs attention): recovery_colour; sleep_band (colour, word Enough/A bit short/Short, pct_of_need: green 85%+, yellow 70-85%, red under 70%); activity_match (colour, word Right amount/A bit much/Room to push/Too much for today, target range from that day's recovery: on WHOOP's strain Ready 14-18, So-so 10-14, Run down under 10; a minutes load uses the source's own targets, e.g. 22-150 minutes). `activity_say` is that verdict as one finished sentence: use it for any activity alert or message. 'Right amount' is not a goal reached: only `activity_match.daily_goal_reached` true means the daily goal was passed, and `rest` true means a rest day where less is right. When `activity_match.incomplete` is true the source has not sent the whole day (word Incomplete, no colour): say so, never conclude. Labels come from the source. Omit day for the latest; readiness is scored after waking, so early in the day it reports the latest scored day (readiness_date). With several wearables: `source` is the owner's main source, `origins` maps each metric to the source it came from, `filled` lists metrics taken from another source because the main one had none that day, `source_names` names them, and `no_readiness_from` names the source when it gives no recovery score at all (never invented). Activity targets scale to the source's own load scale (activity_match.scale_max).",
      'inputSchema': {'type': 'object', 'properties': dict({'day': {'type': 'string', 'description': 'YYYY-MM-DD (optional)'}}, **_SRC), 'additionalProperties': False}, 'annotations': RO},
     {'name': 'health_days', 'description': 'Day-by-day health records (readiness, HRV, resting HR, SpO2, skin temp, sleep, load, calories, workouts, extras, plus recovery_colour, sleep_band and activity_match as in health_daily_summary) between from and to, newest first. Each day is the main source record with any missing metric filled from another source: `source`, `origins` (metric -> source id), `filled`, `source_names`. Pass source=<id> to read one source alone. Use for specific dates or weeks.',
      'inputSchema': _RANGE, 'annotations': RO},

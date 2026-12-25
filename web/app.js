@@ -835,7 +835,7 @@ async function loadData() {
   SUM = sum; setDays(days.days || []);
   saveCache();
 }
-const sig = () => ST && JSON.stringify(ST.sources.map(x => [x.id, x.last_pull, x.days, x.primary, x.status]));
+const sig = () => ST && JSON.stringify(ST.sources.map(x => [x.id, x.last_pull, x.days, x.primary, x.status, x.state]));
 async function refresh() {
   try {
     const before = sig();
