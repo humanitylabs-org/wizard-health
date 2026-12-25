@@ -56,7 +56,7 @@
             "description": "OK"
           }
         },
-        "description": "Includes the screen's one traffic light (green good, yellow okay, red needs attention): recovery_colour; sleep_band {colour, word, pct_of_need, by}; activity_match {colour, word, side, strain, target, target_low, target_high}, judged against that day's recovery."
+        "description": "Includes the screen's one traffic light (green good, yellow okay, red needs attention): recovery_colour; sleep_band {colour, word, pct_of_need, by}; activity_match {colour, word, side, strain, target, target_low, target_high, rest, daily_goal_reached, incomplete}, judged against that day's recovery. activity_say is that verdict as one finished sentence for alerts and messages. incomplete is true (word Incomplete, no colour) while the source has not sent the whole day."
       }
     },
     "/api/days": {
