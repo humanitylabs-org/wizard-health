@@ -95,7 +95,6 @@ const SNAP_DIR = { rising: '\u2197 Rising over 7 nights', falling: '\u2198 Falli
 function renderSnapshot(iso) {
   const box = el('snapshot');
   box.hidden = false;
-  if (box.hidden) return;
   const S = window.HealthSnapshot.snapshot(BY, iso, !!sel), today = localIso(new Date());
   const old = !sel && S.night && S.night < addDays(today, -1);     // nothing new for days: shown, but never as today's state
   const head = h('h2', 'hl-title'), list = h('ul', 'hl-snap');
