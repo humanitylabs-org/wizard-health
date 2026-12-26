@@ -163,7 +163,7 @@
 // ---------- the strip above the panels ----------
 const SNAP_STATE = { usual: ['In usual range', 'c-hi'], learning: ['Still learning', ''], missing: ['No reading', ''] };
 // The word and the square of one reading. Red is for well off on the side of strain; an unusually good night is not an alarm.
-const snapState = r => SNAP_STATE[r.state] || (r.bit ? ['A bit off', 'c-md'] : ['Off', r.state === r.m.strain ? 'c-lo' : 'c-md']);
+const snapState = r => SNAP_STATE[r.state] || (r.bit ? ['A bit off, ' + r.state, 'c-md'] : ['Off, ' + r.state, r.state === r.m.strain ? 'c-lo' : 'c-md']);
 const SNAP_DIR = { rising: '\u2197 Rising over 7 nights', falling: '\u2198 Falling over 7 nights', steady: '\u2192 Steady over 7 nights' };
 
 // app.js calls this whenever it draws the day: a sync, a picked day, a changed source.

@@ -1148,7 +1148,7 @@ class TabsTest(unittest.TestCase):
         out = self.run_js('const DAYS = ' + json.dumps(days) + ', DAY = ' + json.dumps(END.isoformat()) + ';' + look)
         day, before = END.isoformat(), (END - dt.timedelta(days=1)).isoformat()
         self.assertEqual(out['rows'], [
-            ['Resting heart rate', '+7 vs your usual 51 \u00b7 ' + day, '58', 'bpm', 'Off'],
+            ['Resting heart rate', '+7 vs your usual 51 \u00b7 ' + day, '58', 'bpm', 'Off, above'],
             ['Heart rate variability (HRV)', 'Same as your usual 62 \u00b7 ' + day, '62', 'ms', 'In usual range'],
             ['Wrist temperature change', '\u22120.1 vs your usual 0.0 \u00b7 ' + day, out['rows'][2][2], '\u00b0C', 'In usual range'],
             ['Breathing rate', 'Last: 15.0 per min, ' + before, '-', 'No reading'],
