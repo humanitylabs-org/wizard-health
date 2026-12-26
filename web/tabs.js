@@ -1,9 +1,8 @@
 'use strict';
-// Four tabs (switch `tabs`, #43, #45): Snapshot, Activity & Fitness, Recovery & Sleep and Blood, one at a time in every window.
-// The picker is the bottom bar the narrow window already has: wide windows get it across the top. Off, the page is as it
-// was. Uses app.js's helpers; app.js calls layoutTabs() whenever it draws or its width changes.
-const quietOn = () => !!(ST && ST.tabs);              // the switch: Blood is one list, also before any wearable is connected
-const tabbed = () => quietOn() && hasData();          // the four tabs: only once there are days to show
+// Four tabs (#43, #45): Snapshot, Activity & Fitness, Recovery & Sleep and Blood, one at a time in every window.
+// The picker is the bottom bar the narrow window already has: wide windows get it across the top; shown once there
+// is data to show. Uses app.js's helpers; app.js calls layoutTabs() whenever it draws or its width changes.
+const tabbed = () => hasData();                       // the four tabs: only once there are days to show
 
 // One button of the picker, made the first time it is asked for
 function tabButton(m, text) {
@@ -16,13 +15,12 @@ function tabButton(m, text) {
   return b;
 }
 
-let tabsOn = false, drawnAs = 'false false';
+let tabsOn = false, drawnAs = false;
 function layoutTabs() {
   switchTabs();
   // blood.js and fitness.js load after the first draw from the cached copy; they show themselves then
-  const as = quietOn() + ' ' + tabsOn;
-  if (as === drawnAs) return;
-  drawnAs = as;
+  if (tabsOn === drawnAs) return;
+  drawnAs = tabsOn;
   if (typeof showBlood === 'function') showBlood();
   if (typeof showFitness === 'function') showFitness();
 }
@@ -140,7 +138,7 @@ function bloodRows() {
     ul.append(...[...by('red'), ...by('yellow'), ...by('green'), ...B.markers.filter(m => m.core && !m.latest)].map(bloodRow), ageRow());
     const never = B.markers.filter(m => !m.core && !m.latest).map(m => m.name);
     right.append(ul, note((never.length ? 'No result yet for ' + join(never) + '. ' : '') + 'Ranges are general adult ranges, so your lab\u2019s may differ. Not a diagnosis.'));
-  } else { ul.append(ageRow()); right.append(labList(false), ul); }
+  } else { ul.append(ageRow()); right.append(labList(), ul); }
   return [left, right];
 }
 const bloodRow = m => valueRow(BCLS[m.colour], m.name, 'Range ' + m.usual + ' \u00b7 ' + (m.latest ? fmtD(m.latest.date) : 'needed for biological age'),

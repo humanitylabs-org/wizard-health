@@ -94,8 +94,7 @@ const SNAP_DIR = { rising: '\u2197 Rising over 7 nights', falling: '\u2198 Falli
 // app.js calls this whenever it draws the day: a sync, a picked day, a changed source.
 function renderSnapshot(iso) {
   const box = el('snapshot');
-  box.hidden = !(ST && (ST.snapshot || ST.tabs));
-  if (box.hidden) return;
+  box.hidden = false;                 // always part of the four tabs now (#43, #45); #39's own switch no longer gates it
   const S = window.HealthSnapshot.snapshot(BY, iso, !!sel), today = localIso(new Date());
   const old = !sel && S.night && S.night < addDays(today, -1);     // nothing new for days: shown, but never as today's state
   const head = h('h2', 'hl-title'), list = h('ul', 'hl-snap');
