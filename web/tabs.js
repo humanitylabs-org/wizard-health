@@ -42,17 +42,16 @@ function switchTabs() {
   if (on) {
     el('metric').prepend(tabButton('snapshot', 'Snapshot'));
     el('metric').append(tabButton('blood', 'Blood'));
-    P.activity.q('hl-focus').after(el('fitness'));                    // Fitness right under the Activity card
     METRIC = 'snapshot';                                              // the tab Health opens on
   } else {
-    tabButton('snapshot').remove(); el('screen').after(el('fitness'));
+    tabButton('snapshot').remove();
     el('screen').prepend(top); main.after(el('dock'));
     if (!TAB_OFF.includes(METRIC)) METRIC = 'activity';
   }
 }
 const TAB_OFF = ['activity', 'recovery', 'blood'];
 
-// ---------- Fitness, under the Activity card: how fit the owner is now, dated on its own, and never a second goal ----------
+// ---------- Fitness, under Activity: how fit the owner is now, dated on its own, and never a second goal ----------
 function fitTiles() {
   const head = h('h2', 'hl-title'), list = h('ul', 'hl-snap'), v = FIT.vo2max, parts = [];
   head.append(h('span', 'tname', 'Fitness'), ' ', h('span', 'tgloss', FIT.to ? 'your latest, up to ' + short(FIT.to) : 'no readings yet'));

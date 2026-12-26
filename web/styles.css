@@ -335,6 +335,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---------- Four tabs (#43, #45, switch tabs): the picker in every window, one area at a time (tabs.js) ---------- */
 .hl-app.hl-tabs:not([data-tab="snapshot"]) .hl-snapshot,
+.hl-app.hl-tabs:not([data-tab="activity"]) .hl-fit,
 .hl-app.hl-tabs:not([data-tab="blood"]) #blood,
 .hl-app.hl-tabs:not([data-tab="activity"], [data-tab="recovery"]) :is(.hl-panels, .hl-legend),
 .hl-app.hl-tabs[data-tab="blood"] :is(.hl-screen, .hl-when-row, .hl-reply),
@@ -350,7 +351,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hl-brow { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 6px 2px; border: 0; border-top: 1px solid var(--line); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .hl-brow:hover b { text-decoration: underline; }
 .hl-brow .hl-bstat { display: block; font-weight: 650; color: var(--ink-2); }
-.hl-app.hl-tabs .hl-fit { grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 8px 0; }
+.hl-app.hl-tabs .hl-fit { grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 16px; }
 .hl-fit > .hl-note { margin: 0; }
 .hl-fit .hl-bchange { display: inline-flex; justify-self: start; }
 @container wz-app (max-width: 679.98px) {
@@ -365,16 +366,15 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .hl-app.hl-tabs .hl-seg button { padding: 0 16px; }
   .hl-app.hl-tabs .hl-top { --wz-gutter: 20px; }
   .hl-app.hl-tabs[data-tab="activity"] .hl-panels { grid-template-columns: minmax(0, 1fr); }
+  .hl-app.hl-tabs .hl-panel[data-m="activity"] { grid-template: auto auto / repeat(2, minmax(0, 1fr)); column-gap: 18px; }
+  .hl-app.hl-tabs .hl-panel[data-m="activity"] .hl-title { grid-column: 1 / -1; }
   .hl-app.hl-tabs[data-tab="recovery"] .hl-panels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @container wz-app (min-width: 960px) {
-  /* tabs and the day's actions share one row; a card sits beside its graph or its list */
+  /* tabs and the day's actions share one row; Blood's list sits beside the age */
   .hl-app.hl-tabs { position: relative; }
   .hl-app.hl-tabs .hl-dock { padding: 8px 28px 6px; }
   .hl-app.hl-tabs .hl-top { --wz-gutter: 28px; position: absolute; top: 6px; right: 0; }
-  .hl-app.hl-tabs .hl-panel[data-m="activity"] { grid-template: auto auto 1fr / repeat(2, minmax(0, 1fr)); column-gap: 18px; }
-  .hl-app.hl-tabs .hl-panel[data-m="activity"] .hl-graph { grid-area: 2 / 2 / span 2; align-self: start; }
-  .hl-app.hl-tabs .hl-panel[data-m="activity"] > .hl-title { grid-column: 1 / -1; }
   .hl-app.hl-tabs #blood { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 12px 24px; }
   .hl-app.hl-tabs #blood > :is(.hl-title, .hl-bcheck) { grid-column: 1 / -1; }
 }
