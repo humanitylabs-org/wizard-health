@@ -128,14 +128,18 @@
   // nights), it says which part was missed, so a beginner sees why 6 hours can still be red.
   const mins = m => { m = Math.round(m); return m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + 'm'; };
   const CATCH = 15;   // minutes of catch-up worth mentioning
-  function sleepSay(asleepMin, needMin, usualMin) {
+  function sleepSay(asleepMin, needMin, usualMin, napped) {
     const missing = needMin - asleepMin;
     if (missing <= 0) return 'All the sleep you needed.';
     const catchUp = num(usualMin) ? needMin - usualMin : 0;
     if (catchUp < CATCH) return mins(missing) + ' less than you needed.';
-    if (asleepMin >= usualMin) return 'A normal night, but you are still ' + mins(missing) + ' behind from earlier short nights.';
+    if (asleepMin >= usualMin) return (napped ? 'As much as a normal night' : 'A normal night') + ', but you are still ' + mins(missing) + ' behind from earlier short nights.';
     return mins(missing) + ' short: ' + mins(usualMin - asleepMin) + ' under a normal night, plus ' + mins(catchUp) + ' to catch up from earlier nights.';
   }
+  // The day's sleep: the night plus its naps when the server counted them (#59, switch naps-in-sleep), else the night.
+  // napSplit says what the total is made of; '' without naps.
+  const slept = sl => num((sl || {}).total_h) ? sl.total_h : (sl || {}).asleep_h;
+  const napSplit = sl => num((sl || {}).naps_h) ? mins(sl.asleep_h * 60) + ' at night + ' + mins(sl.naps_h * 60) + (sl.naps_counted === 1 ? ' nap' : ' naps') : '';
   // The need's one-line gloss for the details row: "usual 7h 36m + 2h 7m catch-up" (or just "your usual night").
   function needGloss(needMin, usualMin) {
     if (!num(usualMin) || !num(needMin)) return '';
@@ -145,7 +149,12 @@
 
   // When sleep and recovery disagree, one short sentence says why: recovery is read from the heart, not hours asleep.
   // Short sleep but Ready/So-so recovery, or Enough sleep but So-so/Run down recovery. Otherwise nothing.
-  function recoveryVsSleep(score, asleepH, needH, past) {
+  // It is about the night alone, so with naps in the day's total (#59) it says "short night", never "short sleep".
+  function recoveryVsSleep(score, asleepH, needH, past, napped) {
+    const t = nightVsHeart(score, asleepH, needH, past);
+    return napped ? t.replace('Short sleep', 'Short night').replace('short sleep', 'a short night') : t;
+  }
+  function nightVsHeart(score, asleepH, needH, past) {
     const r = recBand(score), s = num(needH) ? sleepBand(asleepH, needH) : null;   // only against a real need
     if (!r || !s) return '';
     if (s === 'lo' && r === 'hi') return 'Short sleep, but your heart still looks rested.';
@@ -199,7 +208,7 @@
     if (rb && r.felt) L.push(`Recovery: felt ${REC_WORD[rb]} (logged by hand, not measured).`);
     else if (rb) {
       L.push(`Recovery: ${Math.round(score)}% (${REC_WORD[rb]})${o.readinessDate && o.readinessDate !== o.date ? ', scored on ' + o.readinessDate : ''}. `
-        + REC_SAY[past ? 'past' : 'now'][rb] + ((s => s ? ' ' + s : '')(recoveryVsSleep(score, sl.asleep_h, sl.need_h, past))));
+        + REC_SAY[past ? 'past' : 'now'][rb] + ((s => s ? ' ' + s : '')(recoveryVsSleep(score, sl.asleep_h, sl.need_h, past, num(sl.naps_h)))));
     } else L.push('Recovery: no score' + (o.noScoreFrom ? ' (' + o.noScoreFrom + ' does not give one)' : ' yet') + '.');
     const u = o.usual || {}, vs = (v, uu, f) => num(uu) ? ` (usual ${f(uu)})` : '';
     const heart = [num(d.hrv_ms) && 'Heart rate variability (HRV) ' + Math.round(d.hrv_ms) + ' ms' + vs(d.hrv_ms, u.hrv, x => Math.round(x)),
@@ -209,10 +218,10 @@
     if (heart.length) L.push('Heart overnight: ' + heart.join(', ') + '.');
     // Sleep
     if (num(sl.asleep_h)) {
-      const sb = sleepBand(sl.asleep_h, sl.need_h), need = num(sl.need_h) && sl.need_h > 0;
+      const total = slept(sl), split = napSplit(sl), sb = sleepBand(total, sl.need_h), need = num(sl.need_h) && sl.need_h > 0;
       const pu = sl.need_parts || {}, um = num(pu.usual_h) ? Math.round(pu.usual_h * 60) : null;
-      L.push(`Sleep: ${hm(sl.asleep_h)} asleep` + (need ? ` of ${hm(sl.need_h)} needed (${Math.round(100 * sl.asleep_h / sl.need_h)}%` : ' (')
-        + `${need ? ', ' : ''}${SLEEP_WORD[sb]}).` + (need ? ' ' + sleepSay(Math.round(sl.asleep_h * 60), Math.round(sl.need_h * 60), um) : ''));
+      L.push(`Sleep: ${hm(total)} asleep` + (split ? ` (${split})` : '') + (need ? ` of ${hm(sl.need_h)} needed (${Math.round(100 * total / sl.need_h)}%` : ' (')
+        + `${need ? ', ' : ''}${SLEEP_WORD[sb]}).` + (need ? ' ' + sleepSay(Math.round(total * 60), Math.round(sl.need_h * 60), um, !!split) : ''));
       const g = need ? needGloss(Math.round(sl.need_h * 60), um) : '';
       if (g) L.push('Need: ' + g + '.');
       const when = [sl.start && 'fell asleep ' + time(sl.start), sl.end && 'woke ' + time(sl.end), num(sl.in_bed_h) && hm(sl.in_bed_h) + ' in bed'].filter(Boolean);
@@ -239,6 +248,6 @@
     return { v, goal: last.week_goal, text: (past ? 'That week ' : 'This week ') + v + ' of ' + last.week_goal + ' active minutes' };
   }
 
-  const W = { num, isMin, weekMinutes, recBand, REC_WORD, sleepBand, SLEEP_WORD, actWord, TARGET, targets, targetText, actMatch, actGuide, MATCH_SAY, matchSay, REC_SAY, TITLE, title, sleepSay, needGloss, recoveryVsSleep, contrast, betterInk, dayContext };
+  const W = { num, isMin, weekMinutes, recBand, REC_WORD, sleepBand, SLEEP_WORD, actWord, TARGET, targets, targetText, actMatch, actGuide, MATCH_SAY, matchSay, REC_SAY, TITLE, title, sleepSay, slept, napSplit, needGloss, recoveryVsSleep, contrast, betterInk, dayContext };
   if (typeof module === 'object' && module.exports) module.exports = W; else root.HealthWords = W;
 })(typeof window !== 'undefined' ? window : globalThis);

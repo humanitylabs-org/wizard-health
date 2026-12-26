@@ -29,7 +29,7 @@ async function api(path, data) {
 }
 function h(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
 function s(tag, attrs) { const n = document.createElementNS(SVG, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; }
-const { num, recBand, REC_WORD, sleepBand, SLEEP_WORD, actMatch, actGuide, matchSay, targetText, REC_SAY, title, sleepSay, needGloss, recoveryVsSleep, betterInk } = window.HealthWords;
+const { num, recBand, REC_WORD, sleepBand, SLEEP_WORD, actMatch, actGuide, matchSay, targetText, REC_SAY, title, sleepSay, slept, napSplit, needGloss, recoveryVsSleep, betterInk } = window.HealthWords;
 const DASH = '\u2013';
 const hm = hours => { if (!num(hours)) return DASH; const m = Math.round(hours * 60); return Math.floor(m / 60) + 'h ' + (m % 60) + 'm'; };
 const addDays = (iso, n) => new Date(Date.parse(iso + 'T12:00:00Z') + n * DAY).toISOString().slice(0, 10);
@@ -109,7 +109,8 @@ const recov = d => ((d || {}).readiness || {}).score;
 const felt = d => ((d || {}).readiness || {}).felt || null;
 const FELT_SAY = { now: { hi: 'You feel ready. A good day to push.', md: 'You feel so-so. A normal day is fine.', lo: 'You feel run down. Take it easy today.' },
   past: { hi: 'You felt ready that day.', md: 'You felt so-so that day.', lo: 'You felt run down that day.' } };
-const sleepH = d => ((d || {}).sleep || {}).asleep_h;
+const sleepH = d => slept((d || {}).sleep);              // the day's sleep: the night, plus naps when they count (#59)
+const nightH = d => ((d || {}).sleep || {}).asleep_h;    // the night alone: what the overnight readings belong to
 const needH = d => ((d || {}).sleep || {}).need_h;
 // The usual night inside the need (the rest is catch-up for earlier short nights), when the source splits it.
 const usualH = d => (((d || {}).sleep || {}).need_parts || {}).usual_h;
@@ -169,14 +170,14 @@ function focusOf(metric, d, past) {
     if (!b) return { value: DASH, say: 'Not scored yet. Your wearable scores it after you wake up.' };
     // A logged day: how you felt stands in for recovery (the word, never a made-up percentage)
     if (felt(d)) return { value: REC_WORD[b], chip: 'How you felt', say: FELT_SAY[past ? 'past' : 'now'][b] };
-    return { value: Math.round(r) + '%', chip: REC_WORD[b], say: REC_SAY[past ? 'past' : 'now'][b], also: recoveryVsSleep(r, sleepH(d), needH(d), past) };
+    return { value: Math.round(r) + '%', chip: REC_WORD[b], say: REC_SAY[past ? 'past' : 'now'][b], also: recoveryVsSleep(r, nightH(d), needH(d), past, num((d.sleep || {}).naps_h)) };
   }
   if (metric === 'sleep') {
-    const sh = sleepH(d), nd = needH(d), b = sleepBand(sh, nd);
+    const sh = sleepH(d), nd = needH(d), b = sleepBand(sh, nd), split = napSplit(d.sleep);
     if (!num(sh)) return { value: DASH, say: 'No sleep recorded for this night.' };
-    if (!num(nd) || nd <= 0) return { value: hm(sh), chip: SLEEP_WORD[b], say: 'You slept ' + dur(sh) + '.' };
+    if (!num(nd) || nd <= 0) return { value: hm(sh), chip: SLEEP_WORD[b], say: split ? split + '.' : 'You slept ' + dur(sh) + '.' };
     const um = num(usualH(d)) ? Math.round(usualH(d) * 60) : null;
-    return { value: hm(sh), of: 'of ' + hm(nd) + ' needed', chip: SLEEP_WORD[b], say: sleepSay(Math.round(sh * 60), Math.round(nd * 60), um) };
+    return { value: hm(sh), of: 'of ' + hm(nd) + ' needed', chip: SLEEP_WORD[b], say: (split ? split + '. ' : '') + sleepSay(Math.round(sh * 60), Math.round(nd * 60), um, !!split) };
   }
   const a = act(d);
   if (!num(a)) return { value: DASH, say: 'No activity recorded for this day.' };
@@ -213,10 +214,11 @@ function detailsOf(metric, d, iso) {
     const nd = needH(d), um = num(usualH(d)) ? Math.round(usualH(d) * 60) : null;
     return [
       ['Your need', num(nd) && nd > 0 ? hm(nd) : null, num(nd) ? needGloss(Math.round(nd * 60), um) : '', ''],
+      [sl.naps_counted === 1 ? 'Nap' : 'Naps', num(sl.naps_h) ? dur(sl.naps_h) : null, sl.naps_in_bed ? 'time in bed' : '', ''],
       ['Deep', num(sl.deep_h) ? dur(sl.deep_h) : null, 'body repair', '', 'deep'],
       ['Dreaming (REM)', num(sl.rem_h) ? dur(sl.rem_h) : null, 'mind and memory', '', 'rem'],
       ['Light', num(sl.light_h) ? dur(sl.light_h) : null, '', '', 'light'],
-      ['Time in bed', num(sl.in_bed_h) ? hm(sl.in_bed_h) : null, num(sl.awake_h) && sl.awake_h > 0 ? dur(sl.awake_h) + ' awake' : '', ''],
+      ['Time in bed', num(sl.in_bed_h) ? hm(sl.in_bed_h) : null, [num(sl.naps_h) && 'at night', num(sl.awake_h) && sl.awake_h > 0 && dur(sl.awake_h) + ' awake'].filter(Boolean).join(', '), ''],
     ];
   }
   const ws = d.workouts || [], rb = recBand(recov(d));

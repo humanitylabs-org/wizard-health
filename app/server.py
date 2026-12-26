@@ -1268,7 +1268,51 @@ def _read(view, frm=None, to=None, limit=None, newest_first=True):
     if limit:
         dates = dates[:int(limit)]
     scales = _load_scales(ids)
-    return [_with_scale(merge_day(day, main, {sid: per[sid].get(day) for sid in ids}), scales) for day in dates]
+    out = [_with_scale(merge_day(day, main, {sid: per[sid].get(day) for sid in ids}), scales) for day in dates]
+    return [_with_naps(d) for d in out] if switch_on('naps-in-sleep') else out
+
+
+# ---- naps count toward the day's sleep (#59, switch naps-in-sleep) ----
+
+def _nap_hours(n):
+    """(hours, whether they are time asleep): asleep time when the source sent it, else time in bed, else start to end."""
+    for k in ('asleep_h', 'in_bed_h'):
+        if _num(n.get(k)) and n[k] > 0:
+            return n[k], k == 'asleep_h'
+    a, b = _ts(n.get('start')), _ts(n.get('end'))
+    return ((b - a).total_seconds() / 3600 if a and b and b > a else 0), False
+
+
+def _with_naps(d):
+    """Adds `naps_h`, `naps_counted`, `naps_in_bed` (some nap had no asleep time) and `total_h` (night + naps) to a
+    day's sleep. `asleep_h` and everything else stay the night alone. A nap overlapping the night or an earlier nap is
+    the same sleep reported twice, so it is not added again."""
+    sl = d.get('sleep')
+    if not isinstance(sl, dict) or not _num(sl.get('asleep_h')) or not isinstance(sl.get('naps'), list):
+        return d
+    taken = [(_ts(sl.get('start')), _ts(sl.get('end')))]
+    hours, in_bed, count = 0, False, 0
+    for n in sorted((n for n in sl['naps'] if isinstance(n, dict)), key=lambda n: str(n.get('start') or '')):
+        h, asleep = _nap_hours(n)
+        a, b = _ts(n.get('start')), _ts(n.get('end'))
+        h = round(h * 60) / 60                # whole minutes, so the split always adds up to the total shown
+        if h <= 0 or (a and b and any(x and y and a < y and x < b for x, y in taken)):
+            continue
+        taken.append((a, b))
+        hours, in_bed, count = hours + h, in_bed or not asleep, count + 1
+    if not count:
+        return d
+    return dict(d, sleep=dict(sl, naps_h=round(hours, 4), naps_counted=count, naps_in_bed=in_bed,
+                              total_h=round(round(sl['asleep_h'] * 60) / 60 + hours, 4)))
+
+
+def _slept(sl):
+    """The day's sleep: night plus counted naps, else the night."""
+    return sl['total_h'] if _num(sl.get('total_h')) else sl.get('asleep_h')
+
+
+def _nap_word(sl):
+    return 'nap' if sl.get('naps_counted') == 1 else 'naps'
 
 
 def _view_latest(view):
@@ -1466,7 +1510,7 @@ def _lights(d):
     sl, ld = d.get('sleep') or {}, d.get('load') or {}
     score = (d.get('readiness') or {}).get('score')
     rb = _rec_band(score)
-    return {'recovery_colour': _LIGHT.get(rb), 'sleep_band': sleep_band(sl.get('asleep_h'), sl.get('need_h')),
+    return {'recovery_colour': _LIGHT.get(rb), 'sleep_band': sleep_band(_slept(sl), sl.get('need_h')),
             'activity_match': activity_match(ld.get('value'), score, ld)}
 
 
@@ -1551,7 +1595,10 @@ def daily_summary(args=None):
                      (f", resting HR {d['resting_hr_bpm']:g} bpm" if d.get('resting_hr_bpm') is not None else ''))
     sl = d.get('sleep') or {}
     if sl.get('asleep_h') is not None:
-        parts.append(f"slept {_hm(sl['asleep_h'])}" + (f" ({lb['sleep_score'].lower()} {sl['score']:g}%)" if sl.get('score') is not None else ''))
+        extra = [f"{_hm(sl['asleep_h'])} at night + {_hm(sl['naps_h'])} {_nap_word(sl)}" if sl.get('naps_h') else '',
+                 f"{lb['sleep_score'].lower()} {sl['score']:g}%" if sl.get('score') is not None else '']
+        extra = ', '.join(x for x in extra if x)
+        parts.append(f"slept {_hm(_slept(sl))}" + (f' ({extra})' if extra else ''))
     m = _with_meta(d, names)
     ld, am = d.get('load') or {}, m['activity_match']
     said = dict(ld, label=ld.get('label') or lb['load'])
@@ -1649,18 +1696,18 @@ def _weekly_sleep_lines(report_date, days, tz):
     def fmt(m, shift):
         m = int(round(m + shift * 60)) % 1440
         return f'{m // 60:02d}:{m % 60:02d}'
-    avg = st.mean(s['asleep_h'] for s in week)
+    avg = st.mean(_slept(s) for s in week)
     needs = [s['need_h'] for s in week if s.get('need_h')]
-    short = sum(1 for s in week if s.get('need_h') and s['asleep_h'] < 0.7 * s['need_h'])
+    short = sum(1 for s in week if s.get('need_h') and _slept(s) < 0.7 * s['need_h'])
     beds = [clock(s['start'], 18) for s in week]
     wakes = [clock(s['end'], 0) for s in week]
     out = ['', "**Last 7 nights' sleep**", '']
-    out.append(f'- Slept {_report_hm(avg)} a night on average' + (f', needed about {_report_hm(st.mean(needs))}' if needs else '')
+    out.append(f'- Slept {_report_hm(avg)} a night on average' + (', naps included' if any(s.get('naps_h') for s in week) else '') + (f', needed about {_report_hm(st.mean(needs))}' if needs else '')
                + (f'; {short} of {len(week)} nights were short.' if needs else '.'))
     out.append(f'- Usually asleep around {fmt(st.median(beds), 18)} and up around {fmt(st.median(wakes), 0)};'
                f' earliest bedtime {fmt(min(beds), 18)}, latest {fmt(max(beds), 18)}.')
     if len(prev) >= 4:
-        diff = round((avg - st.mean(s['asleep_h'] for s in prev)) * 60)
+        diff = round((avg - st.mean(_slept(s) for s in prev)) * 60)
         pb = st.median(clock(s['start'], 18) for s in prev)
         bdiff = round(st.median(beds) - pb)
         sleep_part = 'about the same sleep' if abs(diff) < 15 else f"{_report_hm(abs(diff) / 60)} {'more' if diff > 0 else 'less'} sleep a night"
@@ -1781,7 +1828,7 @@ def report_section(args, now=None):
         since = _short_day(pick)
         warn = (f"Your {name} hasn't sent a new night in {gap} days. It's probably out of battery or not being worn.")
         old = [f"Recovery {rec['score']:.0f}%" if rec.get('score') is not None and not rec.get('felt') else '',
-               f"sleep {_report_hm(sl['asleep_h'])}" if sl.get('asleep_h') is not None else '']
+               f"sleep {_report_hm(_slept(sl))}" if sl.get('asleep_h') is not None else '']
         old = ', '.join(x for x in old if x)
         end = dt.date.fromisoformat(report_date)
         strip_days = [(end - dt.timedelta(days=6 - i)).isoformat() for i in range(7)]
@@ -1796,13 +1843,14 @@ def report_section(args, now=None):
         out['sections'].append(dict(base, card=card, lines=lines, final=False, stale=True, night_end=sl.get('end'),
                                     woke_at=wake['woke_at'], night_final=False, final_at=wake['final_at']))
         return out
+    sleep_note = [f"{sb['pct_of_need']}% of {_report_hm(sl['need_h'])} needed" if sb.get('pct_of_need') is not None and sl.get('need_h') else '',
+                  f"{_report_hm(sl['naps_h'])} of it napping" if sl.get('naps_h') else '']
     tiles = [
         {'name': 'Recovery', 'value': _REC_WORD.get(rc, '–') if rec.get('felt') else f"{rec['score']:.0f}%",
          'word': _REC_WORD.get(rc, 'No data'), 'tone': rc,
          'note': 'how you felt (logged)' if rec.get('felt') else 'from your heart overnight'},
-        {'name': 'Sleep', 'value': _report_hm(sl['asleep_h']), 'word': sb.get('word') or 'No data', 'tone': sb.get('colour') or 'grey',
-         'note': (f"{sb['pct_of_need']}% of {_report_hm(sl['need_h'])} needed" if sb.get('pct_of_need') is not None and sl.get('need_h')
-                  else None)},
+        {'name': 'Sleep', 'value': _report_hm(_slept(sl)), 'word': sb.get('word') or 'No data', 'tone': sb.get('colour') or 'grey',
+         'note': ', '.join(x for x in sleep_note if x) or None},
     ]
     show_activity = switch_on('report-yesterday-activity')
     if show_activity:
@@ -1847,7 +1895,7 @@ def _avg(xs):
 
 
 METRICS = {'readiness': lambda d: (d.get('readiness') or {}).get('score'), 'hrv': lambda d: d.get('hrv_ms'),
-           'rhr': lambda d: d.get('resting_hr_bpm'), 'sleep_hours': lambda d: (d.get('sleep') or {}).get('asleep_h'),
+           'rhr': lambda d: d.get('resting_hr_bpm'), 'sleep_hours': lambda d: _slept(d.get('sleep') or {}),
            'sleep_score': lambda d: (d.get('sleep') or {}).get('score'), 'load': lambda d: (d.get('load') or {}).get('value'),
            'calories': lambda d: d.get('calories_kcal')}
 
@@ -2070,13 +2118,13 @@ _RANGE = {'type': 'object', 'properties': dict({'from': {'type': 'string', 'desc
           'additionalProperties': False}
 RO = {'readOnlyHint': True}
 TOOLS = [
-    {'name': 'health_daily_summary', 'description': "The owner's latest day (or a given day) from Health: readiness/recovery score 0-100 with band (high/medium/low), HRV, resting HR, SpO2, skin temp, last night's sleep (hours, stages, score, efficiency, respiratory rate), the day's load on the source's own scale (WHOOP: strain of 21; a load with unit 'min', e.g. NOOP, is active minutes: WHO moderate-equivalent minutes, never strain), calories and workouts, plus a one-line text. Also the screen's one traffic light (green good, yellow okay, red needs attention): recovery_colour; sleep_band (colour, word Enough/A bit short/Short, pct_of_need: green 85%+, yellow 70-85%, red under 70%); activity_match (colour, word Right amount/A bit much/Room to push/Too much for today, target range from that day's recovery: on WHOOP's strain Ready 14-18, So-so 10-14, Run down under 10; a minutes load uses the source's own targets, e.g. 22-150 minutes). `activity_say` is that verdict as one finished sentence: use it for any activity alert or message. 'Right amount' is not a goal reached: only `activity_match.daily_goal_reached` true means the daily goal was passed, and `rest` true means a rest day where less is right. When `activity_match.incomplete` is true the source has not sent the whole day (word Incomplete, no colour): say so, never conclude. Labels come from the source. Omit day for the latest; readiness is scored after waking, so early in the day it reports the latest scored day (readiness_date). With several wearables: `source` is the owner's main source, `origins` maps each metric to the source it came from, `filled` lists metrics taken from another source because the main one had none that day, `source_names` names them, and `no_readiness_from` names the source when it gives no recovery score at all (never invented). Activity targets scale to the source's own load scale (activity_match.scale_max).",
+    {'name': 'health_daily_summary', 'description': "The owner's latest day (or a given day) from Health: readiness/recovery score 0-100 with band (high/medium/low), HRV, resting HR, SpO2, skin temp, last night's sleep (hours, stages, score, efficiency, respiratory rate), the day's load on the source's own scale (WHOOP: strain of 21; a load with unit 'min', e.g. NOOP, is active minutes: WHO moderate-equivalent minutes, never strain), calories and workouts, plus a one-line text. Also the screen's one traffic light (green good, yellow okay, red needs attention): recovery_colour; sleep_band (colour, word Enough/A bit short/Short, pct_of_need: green 85%+, yellow 70-85%, red under 70%; judged on sleep.total_h, the night plus sleep.naps_h, when present); activity_match (colour, word Right amount/A bit much/Room to push/Too much for today, target range from that day's recovery: on WHOOP's strain Ready 14-18, So-so 10-14, Run down under 10; a minutes load uses the source's own targets, e.g. 22-150 minutes). `activity_say` is that verdict as one finished sentence: use it for any activity alert or message. 'Right amount' is not a goal reached: only `activity_match.daily_goal_reached` true means the daily goal was passed, and `rest` true means a rest day where less is right. When `activity_match.incomplete` is true the source has not sent the whole day (word Incomplete, no colour): say so, never conclude. Labels come from the source. Omit day for the latest; readiness is scored after waking, so early in the day it reports the latest scored day (readiness_date). With several wearables: `source` is the owner's main source, `origins` maps each metric to the source it came from, `filled` lists metrics taken from another source because the main one had none that day, `source_names` names them, and `no_readiness_from` names the source when it gives no recovery score at all (never invented). Activity targets scale to the source's own load scale (activity_match.scale_max).",
      'inputSchema': {'type': 'object', 'properties': dict({'day': {'type': 'string', 'description': 'YYYY-MM-DD (optional)'}}, **_SRC), 'additionalProperties': False}, 'annotations': RO},
     {'name': 'health_days', 'description': 'Day-by-day health records (readiness, HRV, resting HR, SpO2, skin temp, sleep, load, calories, workouts, extras, plus recovery_colour, sleep_band and activity_match as in health_daily_summary) between from and to, newest first. Each day is the main source record with any missing metric filled from another source: `source`, `origins` (metric -> source id), `filled`, `source_names`. Pass source=<id> to read one source alone. Use for specific dates or weeks.',
      'inputSchema': _RANGE, 'annotations': RO},
     {'name': 'health_trends', 'description': 'Averages and a day series over the last 7, 30 or 90 days for readiness, HRV, resting HR, sleep hours, sleep score, load and calories, with the change versus the previous period and the count of high/medium/low readiness days.',
      'inputSchema': {'type': 'object', 'properties': dict({'days': {'type': 'integer', 'enum': [7, 30, 90]}}, **_SRC), 'additionalProperties': False}, 'annotations': RO},
-    {'name': 'health_sleep', 'description': 'Main sleeps by date range, newest first: start/end, hours asleep and in bed, light/deep/REM, score, efficiency, respiratory rate, sleep need, naps.',
+    {'name': 'health_sleep', 'description': 'Main sleeps by date range, newest first: start/end, hours asleep and in bed, light/deep/REM, score, efficiency, respiratory rate, sleep need, naps. With the owner\'s naps switch on, `asleep_h` stays the night alone and `total_h` is the night plus `naps_h`.',
      'inputSchema': _RANGE, 'annotations': RO},
     {'name': 'health_workouts', 'description': 'Workouts by date range, newest first: sport, start/end, minutes, load on the source scale, average and max HR, calories, distance, minutes per heart-rate zone 0-5.',
      'inputSchema': _RANGE, 'annotations': RO},
@@ -3100,6 +3148,10 @@ SWITCHES = [
      'description': "The Health card in the morning report adds an Activity tile for yesterday (strain vs that day's "
                     "recovery target: did you hit it) and an Activity row in the 7-day strip. Today is never shown.",
      'default': False, 'issues': ['humanitylabs-org/wizard-health#5']},
+    {'id': 'naps-in-sleep', 'name': 'Count naps toward sleep',
+     'description': "The Sleep card shows the night plus the day's naps and judges Enough, A bit short or Short on that total. "
+                    "Heart rate, HRV and temperature stay from the night alone.",
+     'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#59']},
 ]
 _SW_CONTRACT = 'wizard.app-switches/1'
 _SW_ROUTE = _sw_re.compile(r'(?:/[a-z0-9][a-z0-9-]{0,62})?/api/switches/?')
