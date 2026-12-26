@@ -1049,7 +1049,7 @@ class TabsTest(unittest.TestCase):
     const profileForm = () => h('form'), fillRows = (dl, rows) => { dl.rows = rows; }, join = xs => xs.join(', '), s = () => h('svg');
     const words = n => (typeof n === 'string' ? [n] : [...(n.text ? [n.text] : []), ...n.kids.flatMap(words)]).map(t => t.trim()).filter(Boolean);
     const all = (n, tag) => typeof n === 'string' ? [] : [...(n.tag === tag ? [n] : []), ...n.kids.flatMap(k => all(k, tag))];
-    let sheet = null, sel = null, BY = {}, FIT = null, B = null, ST = { tabs: true }; const hasData = () => true, srcName = String, closeSheet = () => {}, inkFor = () => '';
+    let sheet = null, sel = null, BY = {}, FIT = null, B = null, ST = null; const hasData = () => true, srcName = String, closeSheet = () => {}, inkFor = () => '';
     const openSheet = (t, n) => { sheet = [t, n]; };
     const takeCard = t => h('section', 'take', t), HealthTakeaway = { fitness: () => 'fit words', blood: () => 'blood words' };
     """

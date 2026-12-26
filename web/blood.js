@@ -6,7 +6,6 @@
 // Uses app.js's helpers (el, h, s, api, say, openSheet, closeSheet, setMetric, METRIC, app).
 let B = null, BLOOD_ASKED = false;
 const BCLS = { green: 'c-hi', yellow: 'c-md', red: 'c-lo', grey: '' };
-const BWORD = { green: 'in the usual range', yellow: 'borderline', red: 'outside the usual range', grey: 'no result yet' };
 const fmtV = v => Math.abs(v) >= 100 ? String(Math.round(v)) : String(Math.round(v * 100) / 100);
 const fmtD = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 const todayIso = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
