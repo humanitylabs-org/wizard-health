@@ -3234,7 +3234,7 @@ def wizard_switches_install(handler_cls):
 wizard_switches_install(Handler)
 
 # Switches that are gone: their feature is now on for everyone (manual-log, #8 and #9; blood-results, #22;
-# snapshot, #39: its content now shows only in the tabs feature's own Snapshot tab), so a stored value is dropped.
+# snapshot, #39), so a stored value is dropped.
 RETIRED_SWITCHES = ('manual-log', 'blood-results', 'snapshot')
 
 
