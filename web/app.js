@@ -189,6 +189,8 @@ function focusOf(metric, d, past) {
 }
 // The 30 days before a date, averaged: "your usual".
 function usual(get, iso) { const xs = []; for (let i = 1; i <= 30; i++) xs.push(get(rec4(addDays(iso, -i)))); return mean(xs); }
+// Resting heart rate and HRV: the same usual as the Snapshot, so the cards never disagree (#56)
+const usualNight = (id, iso) => window.HealthSnapshot.usualOf(id, BY, iso);
 function vsUsual(v, u, fmt, close) {
   if (!num(v) || !num(u)) return '';
   return Math.abs(v - u) <= close ? 'about usual' : 'usual ' + fmt(u);   // the unit is on the value above
@@ -196,8 +198,8 @@ function vsUsual(v, u, fmt, close) {
 // The supporting numbers, baked into the card: 2-4 rows of [name, value, short gloss, vs usual, stage swatch].
 function detailsOf(metric, d, iso) {
   if (metric === 'recovery') {
-    const r = (fn, f, c) => [fn(d), vsUsual(fn(d), usual(fn, iso), f, c)];
-    const [hv, hu] = r(hrv, v => String(Math.round(v)), 3), [rh, ru] = r(x => (x || {}).resting_hr_bpm, v => String(Math.round(v)), 1);
+    const r = (fn, f, c, u = usual(fn, iso)) => [fn(d), vsUsual(fn(d), u, f, c)];
+    const [hv, hu] = r(hrv, v => String(Math.round(v)), 3, usualNight('hrv', iso)), [rh, ru] = r(x => (x || {}).resting_hr_bpm, v => String(Math.round(v)), 1, usualNight('rhr', iso));
     const [tv, tu] = r(x => (x || {}).skin_temp_c, v => v.toFixed(1) + '\u00b0', 0.2);
     return [
       ['Heart rate variability', num(hv) ? Math.round(hv) + ' ms' : null, 'higher = more recovered', hu, '', fromNote(d, 'hrv_ms')],
@@ -577,7 +579,7 @@ function replyContext(iso) {
     date: iso, label: noon(iso).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }),
     past: !!sel, source: d.source ? srcName(d.source) : '', names, time: clock, noScoreFrom: noScoreFrom(d),
     readinessDate: SUM && SUM.day === iso ? SUM.readiness_date : iso,
-    usual: { hrv: usual(hrv, iso), rhr: usual(x => (x || {}).resting_hr_bpm, iso) },
+    usual: { hrv: usualNight('hrv', iso), rhr: usualNight('rhr', iso) },
   });
 }
 el('reply').onclick = () => {
