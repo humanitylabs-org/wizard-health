@@ -2053,9 +2053,10 @@ def sleep_list(args):
 
 def status_info():
     info = sources_info()
-    return {'app': APP_ID, 'version': VERSION, 'primary': info['primary'], 'sources': info['sources'],
-            'connectors': info['connectors'], 'connected': any(s['connected'] for s in info['sources']),
-            'choose_primary': info['choose_primary']}
+    out = {'app': APP_ID, 'version': VERSION, 'primary': info['primary'], 'sources': info['sources'],
+           'connectors': info['connectors'], 'connected': any(s['connected'] for s in info['sources']),
+           'choose_primary': info['choose_primary']}
+    return dict(out, snapshot=True) if switch_on('snapshot') else out      # #39: the page draws its Snapshot
 
 
 # ---------------- MCP ----------------
@@ -3097,6 +3098,10 @@ SWITCHES = [
      'description': "The Health card in the morning report adds an Activity tile for yesterday (strain vs that day's "
                     "recovery target: did you hit it) and an Activity row in the 7-day strip. Today is never shown.",
      'default': False, 'issues': ['humanitylabs-org/wizard-health#5']},
+    {'id': 'snapshot', 'name': 'Snapshot of what is outside your usual range',
+     'description': 'The top of Health shows activity vs recovery, resting heart rate, HRV, wrist temperature change and '
+                    'breathing rate against your own usual range, each with its direction and date.',
+     'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#39']},
 ]
 _SW_CONTRACT = 'wizard.app-switches/1'
 _SW_ROUTE = _sw_re.compile(r'(?:/[a-z0-9][a-z0-9-]{0,62})?/api/switches/?')

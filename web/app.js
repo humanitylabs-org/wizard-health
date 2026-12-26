@@ -353,6 +353,7 @@ function renderFocus() {
   el('date').textContent = dayName(iso);
   el('when').hidden = !sel;
   renderReply(iso);
+  renderSnapshot(iso);
   for (const m of METRICS) focusPanel(P[m], iso);
   for (const b of el('metric').children) b.setAttribute('aria-checked', String(b.dataset.m === METRIC));
   app.classList.toggle('hl-blood-tab', METRIC === 'blood');
