@@ -1,5 +1,5 @@
 'use strict';
-// One takeaway on top (wizard-os#1867, switch `tabs`): Snapshot, Fitness and Blood each open on one card built like the
+// One takeaway on top (wizard-os#1867): Snapshot, Fitness and Blood each open on one card built like the
 // Activity, Recovery and Sleep cards: a value, a short verdict and one sentence that says what to do, filled with the
 // verdict's colour. The values themselves stay in the open under it. The words are pure (tests run them in node); the
 // drawing below uses app.js's helpers.

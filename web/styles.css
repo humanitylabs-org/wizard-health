@@ -333,7 +333,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @container wz-app (min-width: 680px) { .hl-snap { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @container wz-app (min-width: 1100px) { .hl-snap { grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr)); } .hl-snap-both { grid-column: auto; } }
 
-/* ---------- Four tabs (#43, #45, switch tabs): the picker in every window, one area at a time (tabs.js) ---------- */
+/* ---------- Four tabs (#43, #45): the picker in every window, one area at a time (tabs.js) ---------- */
 .hl-app.hl-tabs:not([data-tab="snapshot"]) .hl-snapshot,
 .hl-app.hl-tabs:not([data-tab="activity"]) .hl-fit,
 .hl-app.hl-tabs:not([data-tab="blood"]) #blood,
@@ -382,7 +382,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .hl-app.hl-tabs .hl-top { --wz-gutter: 28px; position: absolute; top: 6px; right: 0; }
 }
 
-/* ---------- One takeaway on top (wizard-os 1867, switch tabs): Snapshot, Fitness and Blood open on one card like Activity's
+/* ---------- One takeaway on top (wizard-os 1867): Snapshot, Fitness and Blood open on one card like Activity's
  * (takeaway.js); every value is a short row under it, or beside it in a wide window, and the rest opens with a tap ---------- */
 .hl-addres { justify-self: start; }
 .hl-app.hl-tabs :is(.hl-snapshot, .hl-blood) .hl-bmarkers > li:first-child .hl-brow { border-top: 0; }

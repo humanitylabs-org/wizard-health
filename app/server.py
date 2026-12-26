@@ -2056,8 +2056,9 @@ def status_info():
     out = {'app': APP_ID, 'version': VERSION, 'primary': info['primary'], 'sources': info['sources'],
            'connectors': info['connectors'], 'connected': any(s['connected'] for s in info['sources']),
            'choose_primary': info['choose_primary']}
-    # a page feature's switch reaches the page only while it is on: #43 and #45 the four tabs
-    return dict(out, tabs=True) if switch_on('tabs') else out
+    # a page feature's switch reaches the page only while it is on; #39's own Snapshot and #43/#45's four tabs are on
+    # for everyone now, so the page no longer needs to be told about either.
+    return out
 
 
 # ---------------- MCP ----------------
@@ -3099,10 +3100,6 @@ SWITCHES = [
      'description': "The Health card in the morning report adds an Activity tile for yesterday (strain vs that day's "
                     "recovery target: did you hit it) and an Activity row in the 7-day strip. Today is never shown.",
      'default': False, 'issues': ['humanitylabs-org/wizard-health#5']},
-    {'id': 'tabs', 'name': 'Health in four tabs',
-     'description': 'Health opens on Snapshot, with Activity & Fitness, Recovery & Sleep and Blood each in its own tab. '
-                    'Snapshot, Fitness and Blood each start with one card that says what to do, with every value under it.',
-     'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#43', 'humanitylabs-org/wizard-health#45', 'humanitylabs-org/wizard-os#1867']},
 ]
 _SW_CONTRACT = 'wizard.app-switches/1'
 _SW_ROUTE = _sw_re.compile(r'(?:/[a-z0-9][a-z0-9-]{0,62})?/api/switches/?')
@@ -3233,9 +3230,11 @@ def wizard_switches_install(handler_cls):
 
 wizard_switches_install(Handler)
 
-# Switches that are gone: their feature is now on for everyone (manual-log, #8 and #9; blood-results, #22;
-# snapshot, #39), so a stored value is dropped.
-RETIRED_SWITCHES = ('manual-log', 'blood-results', 'snapshot')
+# Switches that are gone: their feature is now on for everyone (manual-log, #8 and #9; blood-results, #22; tabs,
+# #43, #45 and wizard-os#1867: Health always opens in the four tabs, each leading with its takeaway card; snapshot,
+# #39: its content now shows only inside that always-on Snapshot tab, so its own switch does nothing), so a
+# stored value is dropped.
+RETIRED_SWITCHES = ('manual-log', 'blood-results', 'tabs', 'snapshot')
 
 
 def forget_retired_switches():
