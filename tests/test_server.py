@@ -940,6 +940,105 @@ class ReplyTest(unittest.TestCase):
             self.assertNotIn(gone, js)
 
 
+class SnapshotTest(unittest.TestCase):
+    """#39: the Snapshot maths (web/snapshot.js, run in node) and its switch."""
+
+    def run_js(self, days, day, picked=False):
+        """The rows by measure id, the night and the headline for `days` (date -> record)."""
+        import subprocess
+        code = ('const H = require(' + json.dumps(str(ROOT / 'web' / 'snapshot.js')) + ');'
+                'const s = H.snapshot(' + json.dumps(days) + ',' + json.dumps(day) + ',' + json.dumps(picked) + ');'
+                'console.log(JSON.stringify({night: s.night, text: H.headline(s.measures), rows: Object.fromEntries(s.measures.map(r => [r.m.id, r]))}))')
+        return json.loads(subprocess.run(['node', '-e', code], capture_output=True, text=True, check=True).stdout)
+
+    def days(self, n=40, **newest):
+        out = {}
+        for i in range(n):
+            d = (END - dt.timedelta(days=i)).isoformat()
+            out[d] = {'date': d, 'source': 'w', 'resting_hr_bpm': 50 + i % 3, 'hrv_ms': 60 + i % 5, 'skin_temp_c': 33.6 + (i % 3) / 10,
+                      'skin_temp_delta_c': None, 'respiratory_rate': 15.0, 'sleep': {'asleep_h': 7}}
+        out[END.isoformat()].update(newest)
+        return out
+
+    def test_deviation_range_and_date(self):
+        s = self.run_js(self.days(resting_hr_bpm=58, hrv_ms=40, skin_temp_c=34.3), END.isoformat())
+        r = s['rows']
+        self.assertEqual({k: v['state'] for k, v in r.items()}, {'rhr': 'above', 'hrv': 'below', 'temp': 'above', 'breath': 'usual'})
+        self.assertEqual((r['rhr']['lo'], r['rhr']['hi'], r['rhr']['date']), (48, 54, '2026-10-20'))
+        self.assertEqual((r['temp']['value'], r['temp']['lo'], r['temp']['hi']), (0.6, -0.3, 0.3))   # a change, from the temperature itself
+        self.assertEqual(s['text'], 'Outside your usual range: resting heart rate (above), HRV (below) and wrist temperature change (above).')
+        self.assertEqual(self.run_js(self.days(), END.isoformat())['text'], 'All 4 readings are in your usual range.')
+        # the edge of the range is still usual: judged on the numbers as shown
+        self.assertEqual(self.run_js(self.days(resting_hr_bpm=54.4), END.isoformat())['rows']['rhr']['state'], 'usual')
+
+    def test_missing_is_never_normal(self):
+        days = self.days(hrv_ms=None, respiratory_rate=None)
+        s = self.run_js(days, END.isoformat())
+        self.assertEqual(s['rows']['hrv']['state'], 'missing')
+        self.assertEqual((s['rows']['hrv']['last']['date'], s['rows']['hrv']['last']['value']), ('2026-10-19', 61))
+        self.assertEqual(s['text'], 'In your usual range: resting heart rate and wrist temperature change. No reading: HRV and breathing rate.')
+        for d in days.values():
+            d['hrv_ms'] = None
+        self.assertIsNone(self.run_js(days, END.isoformat())['rows']['hrv']['last'])
+        # breathing rate that only sits in the sleep record counts as a reading
+        days[END.isoformat()]['sleep']['respiratory_rate'] = 15.2
+        self.assertEqual(self.run_js(days, END.isoformat())['rows']['breath']['value'], 15.2)
+
+    def test_which_night(self):
+        gone = dict(resting_hr_bpm=None, hrv_ms=None, skin_temp_c=None, respiratory_rate=None, sleep=None)
+        # activity only so far, or a night still being scored: the newest night that is in; a picked day stays that day
+        self.assertEqual(self.run_js(self.days(**gone), '2026-10-20')['night'], '2026-10-19')
+        self.assertEqual(self.run_js(self.days(**dict(gone, sleep={'asleep_h': 7}, readiness={'state': 'pending'})), '2026-10-20')['night'], '2026-10-19')
+        picked = self.run_js(self.days(**gone), '2026-10-20', True)
+        self.assertEqual((picked['night'], picked['rows']['rhr']['state']), ('2026-10-20', 'missing'))
+        # slept, but the wearable sent no readings: that night, all missing
+        self.assertEqual(self.run_js(self.days(**dict(gone, sleep={'asleep_h': 7})), '2026-10-20')['rows']['hrv']['state'], 'missing')
+        self.assertIsNone(self.run_js({}, '2026-10-20')['night'])
+
+    def test_learning_and_other_wearables(self):
+        s = self.run_js(self.days(7), END.isoformat())
+        self.assertEqual((s['rows']['rhr']['state'], s['rows']['rhr']['nights']), ('learning', 6))
+        self.assertEqual(self.run_js(self.days(8), END.isoformat())['rows']['rhr']['state'], 'usual')
+        # a reading another wearable filled in is never compared with the main one's nights
+        s = self.run_js(self.days(hrv_ms=30, origins={'hrv_ms': 'o'}), END.isoformat())
+        self.assertEqual((s['rows']['hrv']['state'], s['rows']['hrv']['nights'], s['rows']['hrv']['source']), ('learning', 0, 'o'))
+        # a source's own temperature change is used as it is, not mixed with bare temperatures
+        days = self.days()
+        for d in days.values():
+            d['skin_temp_delta_c'] = 0.1
+        days[END.isoformat()]['skin_temp_delta_c'] = -0.8
+        t = self.run_js(days, END.isoformat())['rows']['temp']
+        self.assertEqual((t['value'], t['state'], t['lo'], t['hi']), (-0.8, 'below', -0.2, 0.4))
+
+    def test_direction(self):
+        days = self.days()
+        self.assertEqual(self.run_js(days, END.isoformat())['rows']['rhr']['direction'], 'steady')
+        for i, v in enumerate((56, 55, 54)):
+            days[(END - dt.timedelta(days=i)).isoformat()]['resting_hr_bpm'] = v
+        self.assertEqual(self.run_js(days, END.isoformat())['rows']['rhr']['direction'], 'rising')
+        for i in (1, 2):
+            days[(END - dt.timedelta(days=i)).isoformat()]['resting_hr_bpm'] = None
+        row = self.run_js(days, END.isoformat())['rows']['rhr']
+        self.assertIsNone(row['direction'])
+        self.assertEqual(row['line'][-3:-1], [None, None])     # nights without a reading stay gaps
+
+    def test_switch(self):
+        """Off by default: the status the page reads is unchanged; on: it carries `snapshot`."""
+        sys.path.insert(0, str(ROOT / 'app'))
+        import server as S
+        sw = next(x for x in S.SWITCHES if x['id'] == 'snapshot')
+        self.assertEqual((sw['default'], sw['reason'], sw['issues']), (False, 'preference', ['humanitylabs-org/wizard-health#39']))
+        info, on = S.sources_info, S.switch_on
+        try:
+            S.sources_info = lambda: {'primary': None, 'sources': [], 'connectors': [], 'choose_primary': False}
+            S.switch_on = lambda i: False
+            self.assertNotIn('snapshot', S.status_info())
+            S.switch_on = lambda i: i == 'snapshot'
+            self.assertIs(S.status_info()['snapshot'], True)
+        finally:
+            S.sources_info, S.switch_on = info, on
+
+
 class ViewTest(unittest.TestCase):
     """The one-screen view: picker, one focus card, the graph; every pop-up is the one sheet; band colours never use bare --danger."""
     web = Path(__file__).resolve().parent.parent / 'web'
