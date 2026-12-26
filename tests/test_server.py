@@ -1060,18 +1060,19 @@ class TabsTest(unittest.TestCase):
             S.switch_on = old
 
     PAGE = """
-    const node = (tag, cls, text) => ({ tag, cls, text, kids: [], append(...x) { this.kids.push(...x); }, get children() { return this.kids; } });
+    const node = (tag, cls, text) => ({ tag, cls, text, kids: [], append(...x) { this.kids.push(...x); }, get children() { return this.kids; },
+      querySelector(c) { return this.kids.find(k => '.' + k.cls === c); } });
     const h = node, DASH = '-', num = v => typeof v === 'number', cap = x => x, fmtV = String, fmtD = String, dayName = String, short = String;
     const BCLS = {}, BWORD = {}, trend = () => null, trendLine = () => h('svg'), labList = () => h('lab'), ageCard = () => h('age'), actions = () => h('actions');
-    const profileForm = () => h('form'), fillRows = (dl, rows) => { dl.rows = rows; };
-    const snapTile = (cls, ...text) => { const li = h('li', cls); li.append(...text.filter(Boolean).map(t => h('i', '', t))); return li; };
-    const words = n => typeof n === 'string' ? [n] : [...(n.text ? [n.text] : []), ...n.kids.flatMap(words)];
+    const profileForm = () => h('form'), fillRows = (dl, rows) => { dl.rows = rows; }, join = xs => xs.join(', '), s = () => h('svg');
+    const words = n => (typeof n === 'string' ? [n] : [...(n.text ? [n.text] : []), ...n.kids.flatMap(words)]).map(t => t.trim()).filter(Boolean);
     const all = (n, tag) => typeof n === 'string' ? [] : [...(n.tag === tag ? [n] : []), ...n.kids.flatMap(k => all(k, tag))];
-    let sheet = null, FIT = null, B = null; const openSheet = (t, n) => { sheet = [t, n]; };
+    let sheet = null, sel = null, BY = {}, FIT = null, B = null, ST = { tabs: true }; const hasData = () => true;
+    const openSheet = (t, n) => { sheet = [t, n]; };
     """
 
     def run_js(self, look):
-        code = self.PAGE + (ROOT / 'web' / 'tabs.js').read_text().replace("'use strict';", '', 1) + look
+        code = self.PAGE + ''.join((ROOT / 'web' / f).read_text().replace("'use strict';", '', 1) for f in ('snapshot.js', 'tabs.js')) + look
         return json.loads(subprocess.run(['node', '-e', code], capture_output=True, text=True, check=True).stdout)
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
@@ -1084,15 +1085,33 @@ class TabsTest(unittest.TestCase):
         const [left] = bloodRows(), rows = all(left, 'li');
         all(rows[0], 'button')[0].onclick();
         const history = sheet[1].find(n => n.tag === 'dl').rows; all(left, 'button')[0].onclick();
-        console.log(JSON.stringify({ say: words(left)[0], rows: rows.map(words), folds: all(left, 'details').length, history, add: sheet[1][0].tag }));
+        console.log(JSON.stringify({ say: words(left)[0], note: words(left).at(-1), rows: rows.map(words), folds: all(left, 'details').length, history, add: sheet[1][0].tag }));
         """)
         self.assertEqual(out['say'], '2 results need a look')
         self.assertEqual([r[0] for r in out['rows']], ['r1', 'y1', 'g1', 'g2', 'n1'])
-        self.assertEqual(out['rows'][0], ['r1', 'Range 1-2 u \u00b7 d2', '3', ' u', 'Out of range'])
+        self.assertEqual(out['rows'][0], ['r1', 'Range 1-2 u \u00b7 d2', '3', 'u', 'Out of range'])
         self.assertEqual([r[-1] for r in out['rows'][1:]], ['Borderline', 'In range', 'In range', 'No result yet'])
         self.assertEqual(out['folds'], 0)
+        self.assertIn('No result yet for n2.', out['note'])
         self.assertEqual(out['history'], [['d2', '3 u', 'Out of range'], ['d1', '1 u', 'In range']])
         self.assertEqual(out['add'], 'actions')
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_snapshot_says_how_far_from_usual_and_leaves_the_goal_to_activity(self):
+        """Only with tabs: the distance from the owner's usual, and activity vs recovery without the day's goal."""
+        days = SnapshotTest().days(resting_hr_bpm=58, hrv_ms=62)
+        look = """
+        const SCALE = { activity: { cls: () => 'c-md' } }, rec4 = () => ({}), recov = () => null;
+        const focusOf = m => m === 'activity' ? { value: '14', of: 'active minutes', chip: 'Room to push', say: '8 to go' } : { value: '71%', say: '' };
+        BY = DAYS; const rows = module.exports.snapshot(DAYS, DAY, false).measures;
+        console.log(JSON.stringify([true, false].map(tabs => { ST = { tabs }; return { usual: rows.map(snapUsual), tile: words(measureTile(rows[0], false)), both: words(balanceTile(DAY)) }; })));
+        """
+        on, off = self.run_js('const DAYS = ' + json.dumps(days) + ', DAY = ' + json.dumps(END.isoformat()) + ';' + look)
+        self.assertEqual(on['usual'], ['+7 vs your usual 51 (48 to 54)', 'Same as your usual 62 (57 to 67)', 'Usual −0.3 to +0.3', 'Same as your usual 15.0 (14.3 to 15.7)'])
+        self.assertEqual(off['usual'][:2], ['Usual 48 to 54', 'Usual 57 to 67'])
+        self.assertIn(on['usual'][0], on['tile'])
+        self.assertEqual(on['both'], ['Activity vs recovery', '14', 'active minutes', 'vs', '71%', 'recovery', END.isoformat()])
+        self.assertIn('Room to push', off['both']); self.assertIn('8 to go', off['both'])
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_fitness_tiles_say_unit_kind_and_window_and_what_is_missing(self):

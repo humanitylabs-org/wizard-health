@@ -158,7 +158,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .hl-panel:not(.is-on) { display: none; }
   .hl-panels { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 26px; }   /* Recovery, then Sleep under it */
   .hl-focus { cursor: pointer; -webkit-tap-highlight-color: transparent; }
-  .hl-focus:not(.is-open) :is(.fkv, .fstages, .ffrom) { display: none; }
+  .hl-app:not(.hl-tabs) .hl-focus:not(.is-open) :is(.fkv, .fstages, .ffrom) { display: none; }
   .hl-expand { display: inline-flex; }
   .hl-scroll { padding-bottom: var(--wz-space-4, 16px); }   /* the bottom bar carries the safe-area clearance */
 }
@@ -358,6 +358,17 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   /* four labels on a phone: a size smaller, and the long ones may take two lines */
   .hl-app.hl-tabs .hl-seg button { flex: 1 1 auto; padding: 0 4px; font-size: 13px; line-height: 1.15; white-space: normal; }
   .hl-fit .hl-snap-tile:first-child { grid-column: 1 / -1; }
+  /* every card's figures in the open, as short blocks beside each other: nothing to unfold (#45) */
+  .hl-app.hl-tabs .fexp { display: none; }
+  .hl-app.hl-tabs .fkv { grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 8px 14px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, currentColor 22%, transparent); }
+  .hl-app.hl-tabs .hl-panel[data-m="activity"] .fkv { grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); }
+  .hl-app.hl-tabs .fkv > div { display: block; text-align: left; padding: 0; border: 0; min-width: 0; }
+  .hl-app.hl-tabs .fkv :is(dt, dd) { display: block; margin: 0; text-align: left; }
+  .hl-app.hl-tabs .fkv dt span { font-size: 12.5px; }
+  .hl-app.hl-tabs .fkv dd :is(b, small) { justify-self: start; text-align: left; white-space: normal; }
+  .hl-app.hl-tabs .fkv dd b { display: block; font-size: 15.5px; overflow-wrap: anywhere; }
+  .hl-app.hl-tabs .fkv small { display: block; }
+  .hl-app.hl-tabs .hl-panel[data-m="activity"] .fkv dt small { display: none; }
 }
 @container wz-app (min-width: 680px) {
   .hl-fit .hl-snap { grid-template-columns: repeat(3, minmax(0, 1fr)); }

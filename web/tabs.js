@@ -91,7 +91,8 @@ function bloodRows() {
   if (B.has_results) {
     const ul = h('ul', 'hl-bmarkers');
     ul.append(...[...off, ...by('green'), ...B.markers.filter(m => m.core && !m.latest)].map(bloodRow));
-    left.append(ul, h('p', 'hl-note', 'Ranges are general adult ranges, so your lab\u2019s may differ. Not a diagnosis.'));
+    const never = B.markers.filter(m => !m.core && !m.latest).map(m => m.name);
+    left.append(ul, h('p', 'hl-note', (never.length ? 'No result yet for ' + join(never) + '. ' : '') + 'Ranges are general adult ranges, so your lab\u2019s may differ. Not a diagnosis.'));
   } else left.append(labList(false));
   right.append(ageCard());
   return [left, right];
