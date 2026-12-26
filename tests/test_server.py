@@ -942,7 +942,7 @@ class ReplyTest(unittest.TestCase):
 
 
 class SnapshotTest(unittest.TestCase):
-    """#39: the Snapshot maths (web/snapshot.js, run in node) and its switch."""
+    """#39: the Snapshot maths (web/snapshot.js, run in node)."""
 
     def run_js(self, days, day, picked=False):
         """The rows by measure id, the night and the headline for `days` (date -> record)."""
@@ -1022,22 +1022,6 @@ class SnapshotTest(unittest.TestCase):
         row = self.run_js(days, END.isoformat())['rows']['rhr']
         self.assertIsNone(row['direction'])
         self.assertEqual(row['line'][-3:-1], [None, None])     # nights without a reading stay gaps
-
-    def test_switch(self):
-        """Off by default: the status the page reads is unchanged; on: it carries `snapshot`."""
-        sys.path.insert(0, str(ROOT / 'app'))
-        import server as S
-        sw = next(x for x in S.SWITCHES if x['id'] == 'snapshot')
-        self.assertEqual((sw['default'], sw['reason'], sw['issues']), (False, 'preference', ['humanitylabs-org/wizard-health#39']))
-        info, on = S.sources_info, S.switch_on
-        try:
-            S.sources_info = lambda: {'primary': None, 'sources': [], 'connectors': [], 'choose_primary': False}
-            S.switch_on = lambda i: False
-            self.assertNotIn('snapshot', S.status_info())
-            S.switch_on = lambda i: i == 'snapshot'
-            self.assertIs(S.status_info()['snapshot'], True)
-        finally:
-            S.sources_info, S.switch_on = info, on
 
 
 class TabsTest(unittest.TestCase):
@@ -1640,14 +1624,16 @@ class ManualLogTest(unittest.TestCase):
         S = self.S
         self.assertNotIn('manual-log', [x['id'] for x in S.SWITCHES])
         self.assertNotIn('blood-results', [x['id'] for x in S.SWITCHES])
+        self.assertNotIn('snapshot', [x['id'] for x in S.SWITCHES])
         d = self.tmp / 'sw-5'; d.mkdir()
         old = os.environ.get('WIZARD_SWITCHES_DIR'); os.environ['WIZARD_SWITCHES_DIR'] = str(d)
         try:
-            (d / 'switches.json').write_text(json.dumps({'manual-log': False, 'blood-results': False, 'report-yesterday-activity': True}))
+            (d / 'switches.json').write_text(json.dumps({'manual-log': False, 'blood-results': False, 'snapshot': False, 'report-yesterday-activity': True}))
             S.forget_retired_switches()
             self.assertEqual(json.loads((d / 'switches.json').read_text()), {'report-yesterday-activity': True})
             self.assertNotIn('manual-log', [x['id'] for x in S.switches_doc()['switches']])
             self.assertNotIn('blood-results', [x['id'] for x in S.switches_doc()['switches']])
+            self.assertNotIn('snapshot', [x['id'] for x in S.switches_doc()['switches']])
         finally:
             if old is None: os.environ.pop('WIZARD_SWITCHES_DIR', None)
             else: os.environ['WIZARD_SWITCHES_DIR'] = old
