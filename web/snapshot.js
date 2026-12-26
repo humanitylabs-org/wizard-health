@@ -5,16 +5,24 @@
 // is never coloured. The maths is pure (tests run it in node); the drawing below uses app.js's helpers.
 (function (root) {
   const NIGHTS = 30, MIN_NIGHTS = 7, LINE = 14, DAY = 86400000;
-  // floor: the narrowest half-width of "usual", so a very steady person is not flagged for ordinary night-to-night noise
+  // LATEST: the newest nights, never part of usual. SIDE: the fewest nights that can make a level; LONG: how many one
+  // towards strain needs before it is usual. CUT: what leaving out nights beyond two spreads takes off a spread.
+  const LATEST = 2, SIDE = 4, LONG = 14, CUT = 1.14;
+  // Usual is about one spread (a standard deviation) around the middle of his normal nights, off is beyond two.
+  // floor: the smallest spread, so a very steady person is not flagged for ordinary night-to-night noise.
+  // step: how far the values must jump to a new level before the nights at the old level stop counting.
+  // cap: this far above usual is never shown as usual, however much the nights vary (#56).
+  // strain: the side of usual a strained body moves to.
   const MEASURES = [
-    { id: 'rhr', name: 'Resting heart rate', key: 'resting_hr_bpm', unit: 'bpm', digits: 0, floor: 3 },
-    { id: 'hrv', name: 'Heart rate variability (HRV)', key: 'hrv_ms', unit: 'ms', digits: 0, floor: 5 },
-    { id: 'temp', name: 'Wrist temperature change', key: 'skin_temp_delta_c', unit: '\u00b0C', digits: 1, floor: 0.3, signed: true },
-    { id: 'breath', name: 'Breathing rate', key: 'respiratory_rate', unit: 'per min', digits: 1, floor: 0.7 },
+    { id: 'rhr', name: 'Resting heart rate', key: 'resting_hr_bpm', unit: 'bpm', digits: 0, floor: 2, step: 5, cap: 5, strain: 'above' },
+    { id: 'hrv', name: 'Heart rate variability (HRV)', key: 'hrv_ms', unit: 'ms', digits: 0, floor: 4, step: 10, strain: 'below' },
+    { id: 'temp', name: 'Wrist temperature change', key: 'skin_temp_delta_c', unit: '\u00b0C', digits: 1, floor: 0.2, step: 0.5, cap: 0.5, signed: true, strain: 'above' },
+    { id: 'breath', name: 'Breathing rate', key: 'respiratory_rate', unit: 'per min', digits: 1, floor: 0.5, step: 1.5, strain: 'above' },
   ];
+  const STRAIN = Object.fromEntries(MEASURES.map(m => [m.id, m.strain]));
   const num = v => typeof v === 'number' && Number.isFinite(v);
   const back = (iso, n) => new Date(Date.parse(iso + 'T12:00:00Z') - n * DAY).toISOString().slice(0, 10);
-  const mean = xs => xs.reduce((a, b) => a + b, 0) / xs.length;
+  const sum = xs => xs.reduce((a, b) => a + b, 0), mean = xs => sum(xs) / xs.length;
   function median(xs) { const s = [...xs].sort((a, b) => a - b), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; }
 
   // One night's reading, with the scale it is on: wearables measure differently, so only like is compared with like.
@@ -28,28 +36,89 @@
     return null;
   }
 
+  // ---------- his usual: the middle and the spread of his normal nights (#56) ----------
+  const gaps = (xs, mid) => xs.map(v => Math.abs(v - mid));
+  const robust = (m, xs) => { const mid = median(xs); return { mid, sd: Math.max(m.floor, 1.4826 * median(gaps(xs, mid))) }; };
+  // The nights (newest first) that still count: where the values step to another level (a new app version, a new
+  // sensor), those before the step are left out. A new level counts after MIN_NIGHTS; one towards strain can also be a
+  // long illness, so it has to last LONG nights before it is his new usual.
+  function sinceStep(m, nights) {
+    const vs = nights.map(n => n.v);
+    let cut = 0, best = Infinity, strained = false;
+    for (let k = SIDE; k <= vs.length - SIDE; k++) {
+      const now = vs.slice(0, k), then = vs.slice(k), a = median(now), b = median(then), rest = [...gaps(now, a), ...gaps(then, b)];
+      if (Math.abs(a - b) < Math.max(m.step, 2 * 1.4826 * median(rest)) || sum(rest) >= best) continue;
+      best = sum(rest); cut = k; strained = (a > b ? 'above' : 'below') === m.strain;
+    }
+    if (!cut) return nights;
+    const now = nights.slice(0, cut), then = nights.slice(cut);
+    return cut >= (strained ? LONG : MIN_NIGHTS) ? sinceStep(m, now) : [...now, ...sinceStep(m, then)];
+  }
+  // Every measure read on this night, against the 30 nights before it on the same scale. The newest nights and any night
+  // on which something was off are left out, so being ill does not become usual; too few nights without them: all count.
+  function baselines(by, night) {
+    const out = {};
+    for (const m of MEASURES) {
+      const r = read(m, by[night]);
+      if (!r) continue;
+      const before = [], nights = [];
+      for (let i = 1; i <= NIGHTS; i++) {
+        const x = read(m, by[back(night, i)]), v = x && x.scale === r.scale ? x.v : null;
+        before.push(v); if (num(v)) nights.push({ i, v });
+      }
+      const older = nights.filter(n => n.i > LATEST), pool = older.length < MIN_NIGHTS ? nights : older;
+      out[m.id] = { m, r, before, count: nights.length, pool, level: sinceStep(m, pool) };
+    }
+    const known = Object.values(out).filter(b => b.count >= MIN_NIGHTS);
+    // A step in one reading marks a change in the wearable's data, so its other readings start there too
+    const start = {};
+    for (const b of known) if (b.level.length < b.pool.length) start[b.r.source] = Math.min(start[b.r.source] || NIGHTS, b.level[b.level.length - 1].i);
+    for (const b of known) {
+      const since = b.level.filter(n => n.i <= (start[b.r.source] || NIGHTS));
+      if (since.length >= MIN_NIGHTS) b.level = since;
+    }
+    let off = new Set();
+    const settle = () => { for (const b of known) {
+      const calm = b.level.filter(n => !off.has(n.i)); b.used = calm.length * 2 < b.level.length ? b.level : calm;
+      const vs = b.used.map(n => n.v), mid = median(vs);
+      Object.assign(b, { mid, sd: Math.max(b.m.floor, CUT * Math.sqrt(mean(vs.map(v => (v - mid) ** 2)))) });
+    } };
+    for (const b of known) Object.assign(b, robust(b.m, b.level.map(n => n.v)));       // first look: odd nights do not widen it
+    for (let pass = 0; pass < 3; pass++) {
+      off = new Set(known.flatMap(b => b.level.filter(n => Math.abs(n.v - b.mid) > 2 * b.sd).map(n => n.i)));
+      settle();
+    }
+    return out;
+  }
+
   // One measure on one night. state: usual / above / below, learning (too few earlier nights to know his usual) or
-  // missing (no reading that night; `last` is the newest one before it, if any). `value`, `lo` and `hi` are rounded as
-  // shown, and judged as shown, so the words never contradict the numbers.
-  function measure(m, by, night) {
-    const r = read(m, by[night]);
-    if (!r) {
+  // missing (no reading that night; `last` is the newest one before it, if any). bit: above or below, but by no more
+  // than two spreads (a bit off, not off). `value`, `lo` and `hi` are rounded as shown, and judged as shown, so the words never
+  // contradict the numbers.
+  function measure(m, by, night, usual = baselines(by, night)) {
+    const b = usual[m.id];
+    if (!b) {
       for (let i = 1; i <= NIGHTS; i++) if (read(m, by[back(night, i)])) return { m, state: 'missing', last: measure(m, by, back(night, i)) };
       return { m, state: 'missing', last: null };
     }
-    const at = i => { const x = read(m, by[back(night, i)]); return x && x.scale === r.scale ? x.v : null; };
-    const before = []; for (let i = 1; i <= NIGHTS; i++) before.push(at(i));
-    const base = before.filter(num), round = v => { const k = 10 ** m.digits; return Math.round(v * k) / k || 0; };
-    const out = { m, date: night, source: r.source, nights: base.length };
-    if (base.length < MIN_NIGHTS) return Object.assign(out, { state: 'learning', value: round(r.v), absolute: !!r.absolute, need: MIN_NIGHTS });
-    // Usual: the median, give or take two robust standard deviations (one odd night does not widen it)
-    const mid = median(base), half = Math.max(m.floor, 2 * 1.4826 * median(base.map(v => Math.abs(v - mid)))), zero = r.absolute ? mid : 0;
-    const value = round(r.v - zero), lo = round(mid - half - zero), hi = round(mid + half - zero);
+    const { r, before } = b, k = 10 ** m.digits, round = v => Math.round(v * k) / k || 0;
+    const out = { m, date: night, source: r.source, nights: b.count };
+    if (b.count < MIN_NIGHTS) return Object.assign(out, { state: 'learning', value: round(r.v), absolute: !!r.absolute, need: MIN_NIGHTS });
+    const zero = r.absolute ? b.mid : 0, at = sds => round(b.mid + sds * b.sd - zero);
+    const value = round(r.v - zero), mid = at(0), lo = at(-1);
+    let hi = at(1);
+    if (m.cap) {
+      const most = round(m.cap - 1 / k);                               // the largest rise that may still be usual
+      hi = Math.min(hi, round(mid + most));
+      if (m.signed) hi = Math.min(hi, Math.max(mid, most));            // a temperature change is a rise by itself
+    }
     const line = [r.v, ...before.slice(0, LINE - 1)].reverse().map(v => num(v) ? v - zero : null);
     // Direction: the newest three nights against the four before them, when each side has at least two
     const late = line.slice(-3).filter(num), early = line.slice(-7, -3).filter(num), step = late.length > 1 && early.length > 1 ? mean(late) - mean(early) : null;
-    return Object.assign(out, { state: value > hi ? 'above' : value < lo ? 'below' : 'usual', value, mid: round(mid - zero), lo, hi, line,
-      direction: step === null ? null : step > half / 2 ? 'rising' : step < -half / 2 ? 'falling' : 'steady' });
+    const state = value > hi ? 'above' : value < lo ? 'below' : 'usual';
+    return Object.assign(out, { state, bit: state !== 'usual' && value >= at(-2) && value <= at(2), value, mid, lo, hi, line,
+      used: b.used.length, since: b.level.length < b.pool.length ? back(night, b.level[b.level.length - 1].i) : null,
+      direction: step === null ? null : step > b.sd ? 'rising' : step < -b.sd ? 'falling' : 'steady' });
   }
 
   // The night to show: the picked day as it is; else the newest day whose night is in. A day that only has activity so
@@ -66,7 +135,8 @@
   }
   function snapshot(by, day, picked) {
     const night = nightOf(by, day, picked);
-    return { night, measures: night ? MEASURES.map(m => measure(m, by, night)) : [] };
+    const usual = night && baselines(by, night);
+    return { night, measures: night ? MEASURES.map(m => measure(m, by, night, usual)) : [] };
   }
 
   const listed = xs => xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1];
@@ -83,12 +153,17 @@
     return say.join(' ');
   }
 
-  const H = { MEASURES, measure, snapshot, headline, listed };
+  // The middle of his normal nights before this one, for the other cards; null while still learning or without a reading
+  function usualOf(id, by, night) { const b = baselines(by, night)[id]; return b && num(b.mid) ? b.mid : null; }
+
+  const H = { MEASURES, STRAIN, usualOf, measure, snapshot, headline, listed };
   if (typeof module === 'object' && module.exports) module.exports = H; else root.HealthSnapshot = H;
 })(typeof window !== 'undefined' ? window : globalThis);
 
 // ---------- the strip above the panels ----------
-const SNAP_STATE = { usual: ['In usual range', 'c-hi'], above: ['Above usual', 'c-md'], below: ['Below usual', 'c-md'], learning: ['Still learning', ''], missing: ['No reading', ''] };
+const SNAP_STATE = { usual: ['In usual range', 'c-hi'], learning: ['Still learning', ''], missing: ['No reading', ''] };
+// The word and the square of one reading. Red is for well off on the side of strain; an unusually good night is not an alarm.
+const snapState = r => SNAP_STATE[r.state] || (r.bit ? ['A bit off, ' + r.state, 'c-md'] : ['Off, ' + r.state, r.state === r.m.strain ? 'c-lo' : 'c-md']);
 const SNAP_DIR = { rising: '\u2197 Rising over 7 nights', falling: '\u2198 Falling over 7 nights', steady: '\u2192 Steady over 7 nights' };
 
 // app.js calls this whenever it draws the day: a sync, a picked day, a changed source.
@@ -109,7 +184,7 @@ function renderSnapshot(iso) {
   else if (!sel && S.night && S.night < today) text = 'Nothing from last night yet, so this is ' + dayName(S.night).toLowerCase() + '. ' + text;
   list.append(balanceTile(iso), ...S.measures.map(r => measureTile(r, old)));
   box.replaceChildren(head, h('p', 'hl-say', text), list,
-    h('small', 'hl-snap-note', 'Usual is your own range over the 30 nights before, from the same wearable. Not a diagnosis.'));
+    h('small', 'hl-snap-note', 'Usual is your own range over your normal nights in the 30 before, from the same wearable. Not a diagnosis.'));
 }
 function snapTile(cls, name, value, unit, chip) {
   const li = h('li', 'hl-snap-tile ' + cls), val = h('div', 'hl-snap-val');
@@ -133,7 +208,7 @@ function snapNum(r, v) {
 }
 function measureTile(r, old) {
   const m = r.m;
-  const [word, colour] = SNAP_STATE[r.state], gone = r.state === 'missing';
+  const [word, colour] = snapState(r), gone = r.state === 'missing';
   const li = snapTile((old ? '' : colour) + (gone ? ' is-missing' : ''), r.absolute ? 'Wrist temperature' : m.name, gone ? DASH : snapNum(r, r.value), gone ? '' : m.unit, word);
   if (gone) {
     const L = r.last;

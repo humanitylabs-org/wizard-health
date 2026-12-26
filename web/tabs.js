@@ -70,20 +70,20 @@ function snapRows(S, iso, old) {
   ul.append(...S.measures.map(r => snapRow(r, old)), balanceRow(iso));
   return ul;
 }
-// How far from the owner's usual. A temperature change already is that distance.
+// How far from the owner's usual
 function snapUsual(r) {
-  if (r.m.signed) return 'Usual ' + snapNum(r, r.lo) + ' to ' + snapNum(r, r.hi);
   const off = Number((r.value - r.mid).toFixed(r.m.digits)), by = Math.abs(off).toFixed(r.m.digits);
   return (off ? (off > 0 ? '+' : '\u2212') + by + ' vs' : 'Same as') + ' your usual ' + snapNum(r, r.mid);
 }
 function snapRow(r, old) {
-  const m = r.m, L = r.last, [word, colour] = SNAP_STATE[r.state], name = r.absolute ? 'Wrist temperature' : m.name, open = () => openReading(name, r);
+  const m = r.m, L = r.last, [word, colour] = snapState(r), name = r.absolute ? 'Wrist temperature' : m.name, open = () => openReading(name, r);
   if (r.state === 'missing') return valueRow('', name, L ? 'Last: ' + snapNum(L, L.value) + ' ' + m.unit + ', ' + dayName(L.date) : 'Not sent by your wearable in the last 30 days', DASH, '', word, open);
   return valueRow(old ? '' : colour, name, (r.state === 'learning' ? r.nights + ' of ' + r.need + ' nights' : snapUsual(r)) + ' \u00b7 ' + dayName(r.date), snapNum(r, r.value), m.unit, word, open);
 }
 function openReading(name, r) {
   const d = r.state === 'missing' ? r.last : r, parts = [];
-  if (d && d.line) parts.push(note('Your usual is ' + snapNum(d, d.lo) + ' to ' + snapNum(d, d.hi) + ' ' + r.m.unit + ', from the 30 nights before with the same wearable.'), snapLine(d),
+  if (d && d.line) parts.push(note('Your usual is ' + snapNum(d, d.lo) + ' to ' + snapNum(d, d.hi) + ' ' + r.m.unit + ', from ' + d.used + ' normal nights in the 30 before with the same wearable.'
+    + (d.since ? ' Nights before ' + short(d.since) + ' are left out, because your readings moved to a new level then.' : '')), snapLine(d),
     note((SNAP_DIR[d.direction] || 'Too few nights for a direction') + '. The line is the last two weeks, up to ' + short(d.date) + (d.source ? ', from ' + srcName(d.source) : '') + '.'));
   else parts.push(note(d ? 'Health needs ' + d.need + ' earlier nights to know your usual. It has ' + d.nights + '.' : 'Your wearable has not sent this in the last 30 days.'));
   openSheet(name, [...parts, note('Not a diagnosis.')], 'lab');

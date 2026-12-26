@@ -965,12 +965,66 @@ class SnapshotTest(unittest.TestCase):
         s = self.run_js(self.days(resting_hr_bpm=58, hrv_ms=40, skin_temp_c=34.3), END.isoformat())
         r = s['rows']
         self.assertEqual({k: v['state'] for k, v in r.items()}, {'rhr': 'above', 'hrv': 'below', 'temp': 'above', 'breath': 'usual'})
-        self.assertEqual((r['rhr']['lo'], r['rhr']['hi'], r['rhr']['date']), (48, 54, '2026-10-20'))
-        self.assertEqual((r['temp']['value'], r['temp']['lo'], r['temp']['hi']), (0.6, -0.3, 0.3))   # a change, from the temperature itself
+        self.assertEqual((r['rhr']['lo'], r['rhr']['hi'], r['rhr']['date']), (49, 53, '2026-10-20'))
+        self.assertEqual((r['temp']['value'], r['temp']['lo'], r['temp']['hi']), (0.6, -0.2, 0.2))   # a change, from the temperature itself
         self.assertEqual(s['text'], 'Outside your usual range: resting heart rate (above), HRV (below) and wrist temperature change (above).')
         self.assertEqual(self.run_js(self.days(), END.isoformat())['text'], 'All 4 readings are in your usual range.')
         # the edge of the range is still usual: judged on the numbers as shown
-        self.assertEqual(self.run_js(self.days(resting_hr_bpm=54.4), END.isoformat())['rows']['rhr']['state'], 'usual')
+        self.assertEqual(self.run_js(self.days(resting_hr_bpm=53.4), END.isoformat())['rows']['rhr']['state'], 'usual')
+
+    def night(self, **series):
+        """The rows for the newest night; each list is newest first, a measure without one stays steady."""
+        days = self.days(31)
+        for i in range(31):
+            d = days[(END - dt.timedelta(days=i)).isoformat()]
+            d.update({'skin_temp_delta_c': 0.0, 'hrv_ms': 65}, **{k: v[i] for k, v in series.items()})
+        return self.run_js(days, END.isoformat())['rows']
+
+    NEW, OLD = [45, 44, 46, 43, 45, 47, 45, 44, 46, 45], [53, 50, 55, 57, 52, 54, 51, 56, 53, 50, 54, 52, 55, 57, 51, 53, 50, 52]
+    TEMPS = [0.3, -0.6, 0.1, 0.7, -0.5, 0.0, 0.6, -0.7, 0.4, -0.4]
+
+    def test_mixed_levels_and_ill_nights_do_not_stretch_usual(self):
+        """#56: 60 bpm and +0.9 are off when the normal nights read 43-47, whatever an older level and ill nights say."""
+        r = self.night(resting_hr_bpm=[60, 52, 49] + self.NEW + self.OLD, skin_temp_delta_c=[0.9] + self.TEMPS * 3)
+        rhr, temp = r['rhr'], r['temp']
+        self.assertEqual((rhr['state'], rhr['bit'], rhr['value'], rhr['mid'], rhr['lo'], rhr['hi']), ('above', False, 60, 45, 43, 47))
+        self.assertEqual((rhr['used'], rhr['since']), (10, (END - dt.timedelta(days=12)).isoformat()))
+        self.assertEqual((temp['state'], temp['hi']), ('above', 0.4))       # a wide spread, still never usual
+        # the older level's noisy temperatures are left out with its heart rates: +0.9 is off, not a bit off
+        r = self.night(resting_hr_bpm=[60, 52, 49] + self.NEW + self.OLD, skin_temp_delta_c=[0.9, 0.3, 0.2, 0.1, -0.1, 0.0, 0.2, -0.2, 0.1, 0.0, -0.1, 0.2, 0.0] + (self.TEMPS * 2)[:18])
+        self.assertEqual((r['temp']['state'], r['temp']['bit'], r['temp']['used'], r['temp']['since']), ('above', False, 10, rhr['since']))
+        # ill nights among the normal ones, on the same level: left out for every measure
+        ill = [60, 47, 45] + [58, 57, 59, 58] + (self.NEW * 3)[:24]
+        r = self.night(resting_hr_bpm=ill, hrv_ms=[65, 65, 65] + [64] * 4 + [65] * 24)
+        self.assertEqual((r['rhr']['mid'], r['rhr']['hi'], r['rhr']['used'], r['hrv']['used']), (45, 47, 24, 24))
+        self.assertIsNone(r['rhr']['since'])
+
+    def test_a_bit_off_then_off(self):
+        at = lambda v, spread=self.NEW: (lambda r: (r['state'], r['bit']))(self.night(resting_hr_bpm=[v] + (spread * 4)[:30])['rhr'])
+        self.assertEqual([at(v) for v in (43, 45, 47, 48, 49, 50, 42, 40)],
+                         [('usual', False)] * 3 + [('above', True)] * 2 + [('above', False), ('below', True), ('below', False)])
+        wide = [38, 52, 45, 40, 50, 45, 37, 53, 44, 46]                      # one spread is more than 5 bpm: +5 is still not usual
+        self.assertEqual([at(v, wide) for v in (49, 50)], [('usual', False), ('above', True)])
+        temp = lambda v: self.night(skin_temp_delta_c=[v] + self.TEMPS * 3)['temp']['state']
+        self.assertEqual((temp(0.4), temp(0.5)), ('usual', 'above'))
+
+    def test_a_long_illness_is_not_the_new_usual(self):
+        normal = self.NEW * 3
+        for ill in (5, 9, 12):
+            r = self.night(resting_hr_bpm=([60, 59, 61, 60] * 3)[:ill] + normal[:31 - ill])['rhr']
+            self.assertEqual((r['state'], r['mid']), ('above', 45), ill)
+        # it holds for more than two weeks: this is his level now
+        r = self.night(resting_hr_bpm=[60, 59, 61, 60] * 5 + normal[:11])['rhr']
+        self.assertEqual((r['state'], r['mid']), ('usual', 60))
+
+    def test_other_cards_use_the_same_usual(self):
+        days = self.days(31)
+        for i, v in enumerate([60, 52, 49] + self.NEW + self.OLD):
+            days[(END - dt.timedelta(days=i)).isoformat()]['resting_hr_bpm'] = v
+        code = ('const H = require(' + json.dumps(str(ROOT / 'web' / 'snapshot.js')) + '), days = ' + json.dumps(days) + ';'
+                "console.log(JSON.stringify([H.usualOf('rhr', days, '2026-10-20'), H.usualOf('rhr', {}, '2026-10-20'), H.usualOf('rhr', days, '2026-09-22')]))")
+        out = json.loads(subprocess.run(['node', '-e', code], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(out, [45, None, None])                              # none yet: no reading, or still learning
 
     def test_missing_is_never_normal(self):
         days = self.days(hrv_ms=None, respiratory_rate=None)
@@ -1009,7 +1063,7 @@ class SnapshotTest(unittest.TestCase):
             d['skin_temp_delta_c'] = 0.1
         days[END.isoformat()]['skin_temp_delta_c'] = -0.8
         t = self.run_js(days, END.isoformat())['rows']['temp']
-        self.assertEqual((t['value'], t['state'], t['lo'], t['hi']), (-0.8, 'below', -0.2, 0.4))
+        self.assertEqual((t['value'], t['state'], t['lo'], t['hi']), (-0.8, 'below', -0.1, 0.3))
 
     def test_direction(self):
         days = self.days()
@@ -1094,14 +1148,14 @@ class TabsTest(unittest.TestCase):
         out = self.run_js('const DAYS = ' + json.dumps(days) + ', DAY = ' + json.dumps(END.isoformat()) + ';' + look)
         day, before = END.isoformat(), (END - dt.timedelta(days=1)).isoformat()
         self.assertEqual(out['rows'], [
-            ['Resting heart rate', '+7 vs your usual 51 \u00b7 ' + day, '58', 'bpm', 'Above usual'],
+            ['Resting heart rate', '+7 vs your usual 51 \u00b7 ' + day, '58', 'bpm', 'Off, above'],
             ['Heart rate variability (HRV)', 'Same as your usual 62 \u00b7 ' + day, '62', 'ms', 'In usual range'],
-            ['Wrist temperature change', 'Usual \u22120.3 to +0.3 \u00b7 ' + day, out['rows'][2][2], '\u00b0C', 'In usual range'],
+            ['Wrist temperature change', '\u22120.1 vs your usual 0.0 \u00b7 ' + day, out['rows'][2][2], '\u00b0C', 'In usual range'],
             ['Breathing rate', 'Last: 15.0 per min, ' + before, '-', 'No reading'],
             ['Activity vs recovery', day, '14', 'active minutes', 'Recovery 71%']])
         self.assertEqual(out['line'], 0)
-        self.assertIn('Your usual is 48 to 54 bpm', out['taps'][0][0])
-        self.assertIn('Your usual is 14.3 to 15.7 per min', out['taps'][3][0])
+        self.assertIn('Your usual is 49 to 53 bpm, from 28 normal nights in the 30 before', out['taps'][0][0])
+        self.assertIn('Your usual is 14.5 to 15.5 per min', out['taps'][3][0])
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_fitness_rows_say_unit_kind_and_window_and_what_is_missing(self):
@@ -1127,8 +1181,8 @@ class TakeawayTest(unittest.TestCase):
         code = 'const T = require(' + json.dumps(str(ROOT / 'web' / 'takeaway.js')) + '); console.log(JSON.stringify(' + call + '))'
         return json.loads(subprocess.run(['node', '-e', code], capture_output=True, text=True, check=True).stdout)
 
-    def snap(self, when='today', last=True, **states):
-        rows = [{'m': {'id': k}, 'state': states.get(k, 'usual'), 'last': {} if last else None, 'need': 7} for k in ('rhr', 'hrv', 'temp', 'breath')]
+    def snap(self, when='today', last=True, bits=(), **states):
+        rows = [{'m': {'id': k}, 'state': states.get(k, 'usual'), 'bit': k in bits, 'last': {} if last else None, 'need': 7} for k in ('rhr', 'hrv', 'temp', 'breath')]
         return self.say('T.snapshot(' + json.dumps({'night': '2026-10-20', 'measures': rows}) + ',' + json.dumps(when) + ", 'Tue')")
 
     def test_snapshot_says_what_to_do(self):
@@ -1136,6 +1190,11 @@ class TakeawayTest(unittest.TestCase):
         self.assertEqual((o['cls'], o['value'], o['unit'], o['chip']), ('c-md', '3', 'of 4 unusual', 'Go easier'))
         self.assertEqual(o['say'], 'Go easier today. Resting heart rate and wrist temperature are up, HRV is down.')
         self.assertEqual(self.snap(temp='above')['say'], 'Wrist temperature is up. See if it settles tonight.')
+        # a bit off is said as such, and only a reading that is well off asks for rest (#56)
+        o = self.snap(bits=('rhr', 'temp'), rhr='above', temp='above')
+        self.assertEqual((o['chip'], o['say']), ('Watch it', 'Resting heart rate and wrist temperature are a bit up. See if they settle tonight.'))
+        o = self.snap(bits=('temp',), rhr='above', temp='above')
+        self.assertEqual((o['chip'], o['say']), ('Go easier', 'Go easier today. Resting heart rate is up, wrist temperature is a bit up.'))
         # the good side of usual never asks for rest
         self.assertEqual(self.snap(rhr='below', hrv='above')['say'], 'HRV is up, resting heart rate is down. Nothing to change today.')
         o = self.snap()

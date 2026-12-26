@@ -4,13 +4,11 @@
 // verdict's colour. The values themselves stay in the open under it. The words are pure (tests run them in node); the
 // drawing below uses app.js's helpers.
 (function (root) {
-  const { listed } = typeof module === 'object' && module.exports ? require('./snapshot.js') : root.HealthSnapshot;
+  const { listed, STRAIN } = typeof module === 'object' && module.exports ? require('./snapshot.js') : root.HealthSnapshot;
   const NONE = '\u2013';
   const start = t => t.charAt(0).toUpperCase() + t.slice(1);
   const several = (xs, one, many) => listed(xs) + ' ' + (xs.length > 1 ? many : one);
   const NAME = { rhr: 'resting heart rate', hrv: 'HRV', temp: 'wrist temperature', breath: 'breathing rate' };
-  // The side of usual that a strained body moves to. The other side is unusual too, but nothing to act on.
-  const STRAIN = { rhr: 'above', hrv: 'below', temp: 'above', breath: 'above' };
 
   // S: HealthSnapshot.snapshot(). when: 'today' (last night is in), 'waiting' (it is not, this is the night before),
   // 'picked' (a past day) or 'old' (nothing new since `since`).
@@ -22,12 +20,14 @@
     if (gone.length === rows.length) return { value: NONE, say: when === 'picked' ? 'No overnight readings for this day.' : 'No overnight readings yet. Keep your wearable on tonight.' };
     const now = when === 'today', wait = when === 'waiting' ? 'Last night is not in yet. ' : '', be = now ? ['is', 'are'] : ['was', 'were'];
     if (off.length) {
-      const strain = off.filter(r => r.state === STRAIN[r.m.id]).length, up = names(is('above')), down = names(is('below'));
-      const facts = start([up.length ? several(up, ...be) + ' up' : '', down.length ? several(down, ...be) + ' down' : ''].filter(Boolean).join(', ')) + '.';
+      // The other side of usual than strain is unusual too, but nothing to act on
+      const strain = off.filter(r => r.state === STRAIN[r.m.id]), some = (state, bit) => names(off.filter(r => r.state === state && !!r.bit === bit));
+      const facts = start([['above', false, ' up'], ['below', false, ' down'], ['above', true, ' a bit up'], ['below', true, ' a bit down']]
+        .map(([state, bit, word]) => [some(state, bit), word]).filter(([xs]) => xs.length).map(([xs, word]) => several(xs, ...be) + word).join(', ')) + '.';
       const out = { cls: 'c-md', value: String(off.length), unit: 'of ' + (off.length + ok.length) + ' unusual', say: wait + facts };
       if (!now) return out;
-      if (strain > 1) return Object.assign(out, { chip: 'Go easier', say: 'Go easier today. ' + facts });
-      return Object.assign(out, strain ? { chip: 'Watch it', say: facts + ' See if it settles tonight.' } : { say: facts + ' Nothing to change today.' });
+      if (strain.length > 1 && strain.some(r => !r.bit)) return Object.assign(out, { chip: 'Go easier', say: 'Go easier today. ' + facts });
+      return Object.assign(out, strain.length ? { chip: 'Watch it', say: facts + (strain.length > 1 ? ' See if they settle tonight.' : ' See if it settles tonight.') } : { say: facts + ' Nothing to change today.' });
     }
     if (!ok.length) return { value: NONE, chip: 'Still learning', say: 'Health needs ' + young[0].need + ' nights to know your usual. Keep your wearable on at night.' };
     if (gone.length || young.length) return { value: String(ok.length), unit: 'of ' + rows.length + ' usual', say: wait + [gone.length ? 'No reading for ' + listed(names(gone)) + '.' : '',
