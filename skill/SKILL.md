@@ -1,7 +1,7 @@
 ---
 name: wizard-health
 description: Use when the owner asks about his health, recovery, readiness, HRV, sleep, strain, workouts or trends.
-version: 0.26.0
+version: 0.27.0
 author: Humanity Labs
 license: MIT
 metadata:
