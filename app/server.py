@@ -3105,8 +3105,8 @@ SWITCHES = [
      'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#39']},
     {'id': 'tabs', 'name': 'Health in four tabs',
      'description': 'Health opens on Snapshot, with Activity & Fitness, Recovery & Sleep and Blood each in its own tab. '
-                    'Fitness sits under the Activity card, and Blood lists every result, what is out of range first.',
-     'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#43', 'humanitylabs-org/wizard-health#45']},
+                    'Snapshot, Fitness and Blood each start with one card that says what to do, with every value under it.',
+     'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#43', 'humanitylabs-org/wizard-health#45', 'humanitylabs-org/wizard-os#1867']},
 ]
 _SW_CONTRACT = 'wizard.app-switches/1'
 _SW_ROUTE = _sw_re.compile(r'(?:/[a-z0-9][a-z0-9-]{0,62})?/api/switches/?')

@@ -21,7 +21,7 @@ function useFitness(r) { if (r && r.fitness) { FIT = r.fitness; renderFitness();
 
 function renderFitness() {
   const box = el('fitness'), head = h('h2', 'hl-title');
-  if (tabbed()) { box.replaceChildren(...fitTiles()); return; }      // tabs.js
+  if (tabbed()) { box.replaceChildren(...fitRows()); inkTakes(); return; }      // tabs.js
   head.append(h('span', 'tname', 'Fitness'), ' ', h('span', 'tgloss', 'standard measures'));
   box.replaceChildren(head, vo2Card(), trendList());
   const card = box.querySelector('.hl-fit-vo2');
