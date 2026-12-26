@@ -2,7 +2,7 @@
 // Four tabs (#43, #45): Snapshot, Activity & Fitness, Recovery & Sleep and Blood, one at a time in every window.
 // The picker is the bottom bar the narrow window already has: wide windows get it across the top; shown once there
 // is data to show. Uses app.js's helpers; app.js calls layoutTabs() whenever it draws or its width changes.
-const tabbed = () => hasData();                       // the four tabs: only once there are days to show
+const tabbed = () => hasData();                       // shown once there are days to show; no switch hides it any more
 
 // One button of the picker, made the first time it is asked for
 function tabButton(m, text) {
