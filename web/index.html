@@ -53,8 +53,9 @@
           </div>
           <button type="button" class="hl-srcdot" id="srcdot" aria-label="Sources" title="Sources"><i></i></button>
         </header>
-        <!-- Snapshot (switch snapshot, #39): what is outside the usual range, at a glance. Filled by snapshot.js -->
-        <section id="snapshot" class="hl-snapshot" aria-label="Snapshot" hidden></section>
+        <!-- Snapshot (#39): what is outside the usual range, at a glance. Filled by snapshot.js. With the tabs
+             feature on (switch tabs), styles.css shows it only in the Snapshot tab, so it is never a second copy. -->
+        <section id="snapshot" class="hl-snapshot" aria-label="Snapshot"></section>
         <!-- Activity, Recovery and Sleep: in a wide window one row, Activity half the width and Recovery and Sleep a quarter each;
              in a narrow one either Activity or Recovery with Sleep under it (picked in the two-button bottom bar). Each reads: title, a summary card coloured like the shown day's square, the graph. One legend under all three. -->
         <div class="hl-panels" id="panels">

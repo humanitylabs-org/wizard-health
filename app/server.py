@@ -2056,8 +2056,8 @@ def status_info():
     out = {'app': APP_ID, 'version': VERSION, 'primary': info['primary'], 'sources': info['sources'],
            'connectors': info['connectors'], 'connected': any(s['connected'] for s in info['sources']),
            'choose_primary': info['choose_primary']}
-    # a page feature's switch reaches the page only while it is on: #39 the Snapshot, #43 and #45 the four tabs
-    return dict(out, **{s: True for s in ('snapshot', 'tabs') if switch_on(s)})
+    # a page feature's switch reaches the page only while it is on: #43 and #45 the four tabs
+    return dict(out, tabs=True) if switch_on('tabs') else out
 
 
 # ---------------- MCP ----------------
@@ -3099,10 +3099,6 @@ SWITCHES = [
      'description': "The Health card in the morning report adds an Activity tile for yesterday (strain vs that day's "
                     "recovery target: did you hit it) and an Activity row in the 7-day strip. Today is never shown.",
      'default': False, 'issues': ['humanitylabs-org/wizard-health#5']},
-    {'id': 'snapshot', 'name': 'Snapshot of what is outside your usual range',
-     'description': 'The top of Health shows activity vs recovery, resting heart rate, HRV, wrist temperature change and '
-                    'breathing rate against your own usual range, each with its direction and date.',
-     'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#39']},
     {'id': 'tabs', 'name': 'Health in four tabs',
      'description': 'Health opens on Snapshot, with Activity & Fitness, Recovery & Sleep and Blood each in its own tab. '
                     'Snapshot, Fitness and Blood each start with one card that says what to do, with every value under it.',
@@ -3237,9 +3233,9 @@ def wizard_switches_install(handler_cls):
 
 wizard_switches_install(Handler)
 
-# Switches that are gone: their feature is now on for everyone (manual-log, #8 and #9; blood-results, #22), so a
-# stored value is dropped.
-RETIRED_SWITCHES = ('manual-log', 'blood-results')
+# Switches that are gone: their feature is now on for everyone (manual-log, #8 and #9; blood-results, #22;
+# snapshot, #39), so a stored value is dropped.
+RETIRED_SWITCHES = ('manual-log', 'blood-results', 'snapshot')
 
 
 def forget_retired_switches():
