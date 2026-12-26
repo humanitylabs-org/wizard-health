@@ -4,7 +4,7 @@
 // drops in (a PDF is read here; a photo is read by the agent), pasted report text, or one value typed by hand. Every
 // row read from a report waits for the owner to check it and tap Save.
 // Uses app.js's helpers (el, h, s, api, say, openSheet, closeSheet, setMetric, METRIC, app).
-let B = null;
+let B = null, BLOOD_ASKED = false;
 const BCLS = { green: 'c-hi', yellow: 'c-md', red: 'c-lo', grey: '' };
 const BWORD = { green: 'in the usual range', yellow: 'borderline', red: 'outside the usual range', grey: 'no result yet' };
 const fmtV = v => Math.abs(v) >= 100 ? String(Math.round(v)) : String(Math.round(v * 100) / 100);
@@ -13,21 +13,19 @@ const todayIso = () => { const d = new Date(); return new Date(d - d.getTimezone
 
 async function loadBlood() {
   try { B = await api('api/blood'); } catch (e) { B = null; }
-  el('blood').hidden = !B;
-  bloodTab().hidden = !B;
-  if (!B && METRIC === 'blood') setMetric('activity');
+  BLOOD_ASKED = true;
+  showBlood();
+}
+function showBlood() {
+  const gone = !B && tabbed() && BLOOD_ASKED;        // with tabs the Blood tab is always there, so it says why it is empty
+  el('blood').hidden = !B && !gone;
+  bloodTab().hidden = !B && !tabbed();
+  if (!B && METRIC === 'blood' && !tabbed()) setMetric('activity');
+  if (gone) el('blood').replaceChildren(h('p', 'hl-note', 'Could not load your blood results. Reload Health to try again.'));
   if (B) renderBlood();
 }
-// Narrow windows: a third button in the bottom bar, added only while the switch is on (the page has two without it).
-function bloodTab() {
-  let b = el('metric').querySelector('[data-m="blood"]');
-  if (!b) {
-    b = h('button', '', 'Blood'); b.type = 'button'; b.setAttribute('role', 'radio'); b.dataset.m = 'blood';
-    b.setAttribute('aria-checked', String(METRIC === 'blood')); b.hidden = true; b.onclick = () => setMetric('blood');
-    el('metric').append(b);
-  }
-  return b;
-}
+// Narrow windows: a third button in the bottom bar, hidden until the results are here (the page has two without it).
+const bloodTab = () => tabButton('blood', 'Blood');
 function useBlood(r) { if (r && r.blood) { B = r.blood; renderBlood(); } }
 
 function renderBlood() {
@@ -37,9 +35,12 @@ function renderBlood() {
   if (B.to_check.length) parts.push(checkBlock());
   const waiting = B.reports.filter(r => r.state === 'needs_reading');
   if (waiting.length) parts.push(waitBlock(waiting));
-  parts.push(actions());
-  if (!B.has_results) parts.push(labList(true));
-  parts.push(markerList());
+  if (quietOn()) { parts.splice(1, 1); parts.push(...quietBlood()); }   // tabs.js
+  else {
+    parts.push(actions());
+    if (!B.has_results) parts.push(labList(true));
+    parts.push(markerList());
+  }
   box.replaceChildren(...parts);
   const card = box.querySelector('.hl-bage');
   if (card && typeof inkFor === 'function') card.dataset.on = inkFor(card);
@@ -60,7 +61,7 @@ function ageCard() {
   }
   c.append(...combinedLines());
   if (!B.birth_date) c.append(birthForm());
-  else { const b = h('button', 'hl-expand hl-bchange', 'Birth date ' + fmtD(B.birth_date)); b.type = 'button'; b.onclick = () => c.append(birthForm()); c.append(b); }
+  else { const b = h('button', 'hl-expand hl-bchange', 'Birth date ' + fmtD(B.birth_date)); b.type = 'button'; b.onclick = () => b.parentNode.append(birthForm()); c.append(b); }
   return c;
 }
 // #28: biological age as the mean of PhenoAge and the VO2max age (Fitness), each part shown, the mean only with both.
@@ -156,7 +157,7 @@ function askWizard(r) {
 // ---------- adding results ----------
 function actions() {
   const row = h('div', 'hl-log-act hl-bact');
-  const up = h('button', 'wz-button', 'Add a lab report'); up.type = 'button'; up.onclick = () => { const f = el('labfile'); f.value = ''; f.click(); };
+  const up = h('button', 'wz-button', 'Add a lab report'); up.type = 'button'; up.onclick = () => { closeSheet(); const f = el('labfile'); f.value = ''; f.click(); };
   const one = h('button', 'wz-button secondary', 'Add a value'); one.type = 'button'; one.onclick = () => openAddValue();
   const paste = h('button', 'wz-button secondary', 'Paste report text'); paste.type = 'button'; paste.onclick = openPaste;
   const lab = h('button', 'wz-button secondary', 'What to ask the lab for'); lab.type = 'button'; lab.onclick = () => openSheet('What to ask the lab for', [labList(false)], 'lab');
@@ -205,6 +206,7 @@ function openPaste() {
     try {
       const r = await api('api/blood/text', { text: t.value });
       useBlood(r); closeSheet();
+      if (quietOn()) el('blood').scrollIntoView({ block: 'start' });      // Add results sits below the rows to check
       say(r.found ? 'Found ' + r.found + (r.found === 1 ? ' result' : ' results') + '. Check them and tap Save.' : 'No results found in that text. Try Add a value.', r.found ? 'note' : 'error');
     } catch (err) { say(err.message, 'error'); go.disabled = false; }
   };

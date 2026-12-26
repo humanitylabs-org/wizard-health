@@ -311,10 +311,10 @@ for (const root of document.querySelectorAll('.hl-panel')) {
 }
 // Panels the window shows right now (hidden ones have no width to size a graph by).
 // Narrow windows have two tabs: Activity, and Recovery with Sleep under it.
-const TAB = { activity: ['activity'], recovery: ['recovery', 'sleep'], blood: [] };   // blood: the Blood tab (blood.js)
-const visible = () => wide() ? METRICS.map(m => P[m]) : TAB[METRIC].map(m => P[m]);
+const TAB = { activity: ['activity'], recovery: ['recovery', 'sleep'], blood: [], snapshot: [], fitness: [] };   // no panels: Blood (blood.js), and with tabs (tabs.js) Snapshot and Fitness
+const visible = () => wide() && !tabbed() ? METRICS.map(m => P[m]) : TAB[METRIC].map(m => P[m]);
 // Tiled desktop windows fold the slim Recovery and Sleep cards (keep 1100 in step with styles.css); phones fold every card.
-const foldable = m => !wide() || (m !== 'activity' && app.clientWidth < 1100);
+const foldable = m => !wide() || (!tabbed() && m !== 'activity' && app.clientWidth < 1100);
 
 function renderAll() {
   const data = hasData();
@@ -322,6 +322,7 @@ function renderAll() {
   el('screen').hidden = !data;
   el('dock').hidden = !data;
   app.classList.toggle('hl-has-data', data);
+  layoutTabs();
   if (!data) { renderEmpty(); return; }
   // 0.19.1: the server's state also counts a source whose newest night is old (battery out, not worn) as behind
   const p = primary(), ok = p && (p.local || (p.state ? p.state === 'connected' : fresh(p)));
@@ -356,6 +357,7 @@ function renderFocus() {
   renderSnapshot(iso);
   for (const m of METRICS) focusPanel(P[m], iso);
   for (const b of el('metric').children) b.setAttribute('aria-checked', String(b.dataset.m === METRIC));
+  app.dataset.tab = METRIC;
   app.classList.toggle('hl-blood-tab', METRIC === 'blood');
   app.classList.toggle('hl-rec-tab', METRIC === 'recovery');   // narrow windows: Fitness sits under Recovery & sleep
   for (const m of METRICS) P[m].root.classList.toggle('is-on', TAB[METRIC].includes(m));
@@ -555,7 +557,7 @@ function setMetric(m) {
   if (!TAB[m] || m === METRIC) return;
   METRIC = m;
   renderFocus(); renderGraph();
-  if (!wide()) el('main').scrollTop = 0;
+  if (!wide() || tabbed()) el('main').scrollTop = 0;
 }
 
 // ---------- Reply: the shown day as an unsent Chats draft (the shell's shared capability; the app never sends) ----------
@@ -804,7 +806,7 @@ for (const m of METRICS) {
 document.addEventListener('keydown', e => {
   if (el('sheet').open || !hasData() || e.target.closest('input, textarea')) return;
   const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[e.key];
-  if (!step || e.target.closest('#metric')) return;
+  if (!step || e.target.closest('#metric') || tabbed() && !P[METRIC]) return;
   const span = e.key === 'ArrowLeft' || e.key === 'ArrowRight' ? 7 : 1;
   const iso = addDays(shown(), step * span);
   if (iso <= newest() && iso >= G.start) {
@@ -816,7 +818,7 @@ document.addEventListener('keydown', e => {
 let wasWide = null;
 new ResizeObserver(() => {
   const w = wide();
-  if (w !== wasWide) { wasWide = w; for (const m of METRICS) P[m].built = null; }
+  if (w !== wasWide) { wasWide = w; for (const m of METRICS) P[m].built = null; layoutTabs(); }
   if (hasData() && newest()) renderGraph();
 }).observe(app);
 
