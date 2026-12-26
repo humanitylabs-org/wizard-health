@@ -1,9 +1,9 @@
 'use strict';
-// Five tabs (switch `tabs`, #43): Snapshot, Activity, Recovery & Sleep, Fitness and Blood, one at a time in every window.
+// Four tabs (switch `tabs`, #43, #45): Snapshot, Activity & Fitness, Recovery & Sleep and Blood, one at a time in every window.
 // The picker is the bottom bar the narrow window already has: wide windows get it across the top. Off, the page is as it
 // was. Uses app.js's helpers; app.js calls layoutTabs() whenever it draws or its width changes.
-const quietOn = () => !!(ST && ST.tabs);              // the switch: Blood is quiet, also before any wearable is connected
-const tabbed = () => quietOn() && hasData();          // the five tabs: only once there are days to show
+const quietOn = () => !!(ST && ST.tabs);              // the switch: Blood is one list, also before any wearable is connected
+const tabbed = () => quietOn() && hasData();          // the four tabs: only once there are days to show
 
 // One button of the picker, made the first time it is asked for
 function tabButton(m, text) {
@@ -37,66 +37,79 @@ function switchTabs() {
   }
   if (on === tabsOn) return;
   tabsOn = on;
+  el('metric').querySelector('[data-m="activity"]').textContent = on ? 'Activity &\u00a0Fitness' : 'Activity';
   el('metric').querySelector('[data-m="recovery"]').textContent = on ? 'Recovery &\u00a0Sleep' : 'Recovery & sleep';
   if (on) {
     el('metric').prepend(tabButton('snapshot', 'Snapshot'));
-    el('metric').append(tabButton('fitness', 'Fitness'), tabButton('blood', 'Blood'));
+    el('metric').append(tabButton('blood', 'Blood'));
     METRIC = 'snapshot';                                              // the tab Health opens on
   } else {
-    for (const m of ['snapshot', 'fitness']) tabButton(m).remove();
+    tabButton('snapshot').remove();
     el('screen').prepend(top); main.after(el('dock'));
     if (!TAB_OFF.includes(METRIC)) METRIC = 'activity';
   }
 }
 const TAB_OFF = ['activity', 'recovery', 'blood'];
 
-// ---------- Blood, as quiet as Activity: what needs attention first, everything else one tap away ----------
-const foldsOpen = new Set();       // what the owner unfolded stays open when the page draws itself again
-function fold(id, cls, summary, body) {
-  const d = h('details', cls), s1 = h('summary'); s1.append(...summary);
-  d.open = foldsOpen.has(id);
-  d.ontoggle = () => { if (d.open) foldsOpen.add(id); else foldsOpen.delete(id); };
-  d.append(s1, ...body);
-  return d;
+// ---------- Fitness, under Activity: how fit the owner is now, dated on its own, and never a second goal ----------
+function fitTiles() {
+  const head = h('h2', 'hl-title'), list = h('ul', 'hl-snap'), v = FIT.vo2max, parts = [];
+  head.append(h('span', 'tname', 'Fitness'), ' ', h('span', 'tgloss', FIT.to ? 'your latest, up to ' + short(FIT.to) : 'no readings yet'));
+  list.append(vo2Tile(v), averageTile('Resting heart rate', FIT.resting_hr), averageTile('Heart rate variability (HRV)', FIT.hrv));
+  if (v) parts.push(h('p', 'hl-note', v.note + (num(v.age) ? ' VO\u2082 max age compares it with the FRIEND registry medians for your age and sex.' : '')));
+  if (v && (!FIT.sex || !FIT.birth_date)) parts.push(h('p', 'hl-note', 'Add this to see how it compares for your age:'), profileForm());
+  else if (v) { const b = h('button', 'hl-expand hl-bchange', 'Compared with ' + (FIT.sex === 'male' ? 'men' : 'women')); b.type = 'button'; b.onclick = () => b.replaceWith(profileForm()); parts.push(b); }
+  return [head, list, ...parts];
 }
+const noTile = name => { const li = snapTile('is-missing', name, DASH, '', 'No reading'); li.append(h('small', '', 'None in the last 30 days')); return li; };
+function vo2Tile(v) {
+  const name = 'VO\u2082 max';
+  if (!v) return noTile(name);
+  const li = snapTile('', name, String(v.value), v.unit, v.kind === 'measured' ? 'Measured' : 'Estimated');
+  if (num(v.age)) li.append(h('small', '', 'VO\u2082 max age ' + Math.round(v.age) + (num(v.real_age) ? ' \u00b7 real age ' + Math.round(v.real_age) : '')));
+  li.append(h('small', 'hl-snap-date', '30-day median, ' + count(v.days, 'reading', 'readings')));
+  return li;
+}
+function averageTile(name, t) {
+  if (!t || !num(t.avg30)) return noTile(name);
+  const now = num(t.avg7), li = snapTile(now ? '' : 'is-missing', name, now ? String(Math.round(t.avg7)) : DASH, now ? t.unit : '', now ? '' : 'No reading this week');
+  if (now) li.append(h('small', 'hl-snap-date', '7-day average'));
+  li.append(h('small', '', '30-day average ' + Math.round(t.avg30) + ' ' + t.unit), trendLine(t));
+  return li;
+}
+
+// ---------- Blood: every result as one short row, what is out of range first; a tap shows its history ----------
 const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
-function quietBlood() {
-  const by = c => B.markers.filter(m => m.latest && m.colour === c), off = [...by('red'), ...by('yellow')], ok = by('green');
-  const none = B.markers.filter(m => m.core && !m.latest), parts = [];
-  if (B.has_results) {
-    parts.push(h('p', 'hl-say', off.length ? count(off.length, 'result needs', 'results need') + ' a look' : 'Every result is in the usual range'));
-    if (off.length) parts.push(markerFolds(off));
-    if (ok.length) parts.push(fold('ok', 'hl-bfold', [ok.length + ' in the usual range'], [markerFolds(ok)]));
-    if (none.length) parts.push(fold('none', 'hl-bfold', [none.length + ' without a result, needed for biological age'], [h('p', 'hl-note', none.map(m => m.name).join(', '))]));
-    parts.push(h('p', 'hl-note', 'Yellow: borderline. Red: outside the usual range. Not a diagnosis.'));
-  } else parts.push(labList(true));
-  const add = h('button', 'wz-button' + (B.has_results ? ' secondary' : ''), 'Add results'); add.type = 'button';
+const BSTATUS = { green: 'In range', yellow: 'Borderline', red: 'Out of range' };
+function bloodRows() {
+  const by = c => B.markers.filter(m => m.latest && m.colour === c), off = [...by('red'), ...by('yellow')];
+  const left = h('div', 'hl-bcol'), right = h('div', 'hl-bcol'), top = h('div', 'hl-btop');
+  top.append(h('p', 'hl-say', !B.has_results ? 'No blood results yet. Ask any lab for:' : off.length ? count(off.length, 'result needs', 'results need') + ' a look' : 'Every result is in range'));
+  const add = h('button', 'wz-button hl-sm' + (B.has_results ? ' secondary' : ''), 'Add results'); add.type = 'button';
   add.onclick = () => openSheet('Add results', [actions()], 'lab');
-  const left = h('div', 'hl-bcol'), right = h('div', 'hl-bcol');
-  left.append(quietAge()); right.append(...parts, add);
+  top.append(add); left.append(top);
+  if (B.has_results) {
+    const ul = h('ul', 'hl-bmarkers');
+    ul.append(...[...off, ...by('green'), ...B.markers.filter(m => m.core && !m.latest)].map(bloodRow));
+    const never = B.markers.filter(m => !m.core && !m.latest).map(m => m.name);
+    left.append(ul, h('p', 'hl-note', (never.length ? 'No result yet for ' + join(never) + '. ' : '') + 'Ranges are general adult ranges, so your lab\u2019s may differ. Not a diagnosis.'));
+  } else left.append(labList(false));
+  right.append(ageCard());
   return [left, right];
 }
-// The age card keeps its number and its sentence; how it was worked out and the birth date fold. A missing birth date is
-// asked for right away, as it is without tabs.
-function quietAge() {
-  const c = ageCard();
-  if (B.birth_date) {
-    const rest = [...c.children].slice(2);
-    c.append(fold('age', 'hl-bmore', ['Details'], rest));
-  }
-  return c;
+function bloodRow(m) {
+  const li = h('li'), b = h('button', 'hl-brow'), name = h('span', 'hl-src-main'), val = h('span', 'hl-bv');
+  const dot = h('i', 'hl-bsq ' + BCLS[m.colour]);
+  name.append(h('b', '', m.name), h('small', '', 'Range ' + m.usual + ' \u00b7 ' + (m.latest ? fmtD(m.latest.date) : 'needed for biological age')));
+  if (m.latest) val.append(h('b', '', fmtV(m.latest.value)), h('small', '', ' ' + m.unit));
+  val.append(h('small', 'hl-bstat', m.latest ? BSTATUS[m.colour] : 'No result yet'));
+  b.type = 'button'; b.onclick = () => openMarker(m);
+  b.append(dot, name, val); li.append(b);
+  return li;
 }
-function markerFolds(list) {
-  const ul = h('ul', 'hl-bmarkers');
-  for (const m of list) {
-    const li = h('li'), dot = h('i', 'hl-bsq ' + BCLS[m.colour]), name = h('span', 'hl-src-main'), val = h('span', 'hl-bv');
-    name.append(h('b', '', m.name)); if (m.colour !== 'green') name.append(h('small', '', BWORD[m.colour]));
-    val.append(h('b', '', fmtV(m.latest.value)), h('small', '', ' ' + m.unit));
-    const more = h('div', 'hl-bdet'), rows = h('dl', 'hl-kv'), tr = trend(m);
-    more.append(h('p', 'hl-note', cap(m.gloss) + '. Usual: ' + m.usual + '.')); if (tr) more.append(tr);
-    fillRows(rows, [...m.history].reverse().map(p => [fmtD(p.date), fmtV(p.value) + ' ' + m.unit]));
-    more.append(rows);
-    li.append(fold(m.id, 'hl-bd', [dot, name, val], [more])); ul.append(li);
-  }
-  return ul;
+function openMarker(m) {
+  const rows = h('dl', 'hl-kv'), tr = trend(m), act = h('div', 'hl-log-act'), add = h('button', 'wz-button secondary', 'Add a value');
+  fillRows(rows, [...m.history].reverse().map(p => [fmtD(p.date), fmtV(p.value) + ' ' + m.unit, BSTATUS[p.colour]]));
+  add.type = 'button'; add.onclick = () => openAddValue(m.id); act.append(add);
+  openSheet(m.name, [h('p', 'hl-note', cap(m.gloss) + '. Range: ' + m.usual + '.'), ...(tr ? [tr] : []), rows, act], 'lab');
 }

@@ -311,10 +311,11 @@ for (const root of document.querySelectorAll('.hl-panel')) {
 }
 // Panels the window shows right now (hidden ones have no width to size a graph by).
 // Narrow windows have two tabs: Activity, and Recovery with Sleep under it.
-const TAB = { activity: ['activity'], recovery: ['recovery', 'sleep'], blood: [], snapshot: [], fitness: [] };   // no panels: Blood (blood.js), and with tabs (tabs.js) Snapshot and Fitness
+const TAB = { activity: ['activity'], recovery: ['recovery', 'sleep'], blood: [], snapshot: [] };   // no panels: Blood (blood.js), and with tabs (tabs.js) Snapshot
 const visible = () => wide() && !tabbed() ? METRICS.map(m => P[m]) : TAB[METRIC].map(m => P[m]);
 // Tiled desktop windows fold the slim Recovery and Sleep cards (keep 1100 in step with styles.css); phones fold every card.
-const foldable = m => !wide() || (!tabbed() && m !== 'activity' && app.clientWidth < 1100);
+// With tabs no card folds: its figures are always in the open.
+const foldable = m => !tabbed() && (!wide() || (m !== 'activity' && app.clientWidth < 1100));
 
 function renderAll() {
   const data = hasData();
@@ -836,6 +837,7 @@ async function loadData() {
   const q = to ? `&from=${addDays(to, -399)}&to=${to}` : '';
   const [sum, days] = await Promise.all([api('api/summary'), api('api/days?limit=400' + q)]);
   SUM = sum; setDays(days.days || []);
+  if (tabbed() && typeof loadFitness === 'function' && FIT_ASKED) loadFitness();   // its tiles carry a date, so they follow a sync too
   saveCache();
 }
 const sig = () => ST && JSON.stringify(ST.sources.map(x => [x.id, x.last_pull, x.days, x.primary, x.status, x.state]));

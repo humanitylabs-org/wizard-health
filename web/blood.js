@@ -35,7 +35,7 @@ function renderBlood() {
   if (B.to_check.length) parts.push(checkBlock());
   const waiting = B.reports.filter(r => r.state === 'needs_reading');
   if (waiting.length) parts.push(waitBlock(waiting));
-  if (quietOn()) { parts.splice(1, 1); parts.push(...quietBlood()); }   // tabs.js
+  if (quietOn()) { parts.splice(1, 1); parts.push(...bloodRows()); }   // tabs.js
   else {
     parts.push(actions());
     if (!B.has_results) parts.push(labList(true));

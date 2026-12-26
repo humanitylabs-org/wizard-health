@@ -12,15 +12,16 @@ async function loadFitness() {
 }
 function showFitness() {
   const box = el('fitness'), on = !!(FIT && FIT.available && (FIT.vo2max || num(FIT.resting_hr.avg30) || num(FIT.hrv.avg30)));
-  const gone = !on && tabbed() && FIT_ASKED;         // with tabs the Fitness tab is always there, so it says why it is empty
-  box.hidden = !on && !gone;
-  if (gone) box.replaceChildren(h('p', 'hl-note', FIT ? 'No VO2max, resting heart rate or HRV from your wearable yet.' : 'Could not load your fitness. Reload Health to try again.'));
-  if (on) renderFitness();
+  const gone = !FIT && tabbed() && FIT_ASKED;        // with tabs Fitness is always there: it says what is missing (tabs.js)
+  box.hidden = !on && !gone && !(FIT && tabbed());
+  if (gone) box.replaceChildren(h('p', 'hl-note', 'Could not load your fitness. Reload Health to try again.'));
+  else if (!box.hidden) renderFitness();
 }
 function useFitness(r) { if (r && r.fitness) { FIT = r.fitness; renderFitness(); if (typeof loadBlood === 'function') loadBlood(); } }
 
 function renderFitness() {
   const box = el('fitness'), head = h('h2', 'hl-title');
+  if (tabbed()) { box.replaceChildren(...fitTiles()); return; }      // tabs.js
   head.append(h('span', 'tname', 'Fitness'), ' ', h('span', 'tgloss', 'standard measures'));
   box.replaceChildren(head, vo2Card(), trendList());
   const card = box.querySelector('.hl-fit-vo2');

@@ -48,7 +48,7 @@
     const line = [r.v, ...before.slice(0, LINE - 1)].reverse().map(v => num(v) ? v - zero : null);
     // Direction: the newest three nights against the four before them, when each side has at least two
     const late = line.slice(-3).filter(num), early = line.slice(-7, -3).filter(num), step = late.length > 1 && early.length > 1 ? mean(late) - mean(early) : null;
-    return Object.assign(out, { state: value > hi ? 'above' : value < lo ? 'below' : 'usual', value, lo, hi, line,
+    return Object.assign(out, { state: value > hi ? 'above' : value < lo ? 'below' : 'usual', value, mid: round(mid - zero), lo, hi, line,
       direction: step === null ? null : step > half / 2 ? 'rising' : step < -half / 2 ? 'falling' : 'steady' });
   }
 
@@ -116,10 +116,12 @@ function snapTile(cls, name, value, unit, chip) {
 // Activity against recovery, in the same words and colour as the Activity card
 function balanceTile(iso) {
   const d = rec4(iso) || {}, A = focusOf('activity', d, !!sel), R = focusOf('recovery', d, !!sel);
-  const li = snapTile('hl-snap-both ' + SCALE.activity.cls(d), 'Activity vs recovery', A.value, A.of, A.chip);
+  const goal = !tabbed();                              // with tabs the day's goal is said once, on the Activity card
+  const li = snapTile('hl-snap-both ' + (goal ? SCALE.activity.cls(d) : ''), 'Activity vs recovery', A.value, A.of, goal ? A.chip : '');
   li.querySelector('.hl-snap-val').append(' ', h('small', '', 'vs'), ' ', h('b', '', R.value), ' ', h('small', '', 'recovery'));
   const scored = d.readiness_date && d.readiness_date !== iso && num(recov(d)) ? ', recovery ' + dayName(d.readiness_date) : '';
-  li.append(h('small', '', A.say), h('small', 'hl-snap-date', dayName(iso) + scored));
+  if (goal) li.append(h('small', '', A.say));
+  li.append(h('small', 'hl-snap-date', dayName(iso) + scored));
   return li;
 }
 // A change carries its sign (+0.4, −0.2); a temperature shown as it is (no usual to compare with yet) does not
@@ -127,17 +129,24 @@ function snapNum(r, v) {
   const sign = r.m.signed && !r.absolute;
   return (sign ? (v > 0 ? '+' : v < 0 ? '\u2212' : '') : '') + (sign ? Math.abs(v) : v).toFixed(r.m.digits);
 }
+// With tabs: how far from the owner's usual, then the range. A temperature change already is that distance.
+function snapUsual(r) {
+  const range = snapNum(r, r.lo) + ' to ' + snapNum(r, r.hi);
+  if (!tabbed() || r.m.signed) return 'Usual ' + range;
+  const off = Number((r.value - r.mid).toFixed(r.m.digits)), by = Math.abs(off).toFixed(r.m.digits);
+  return (off ? (off > 0 ? '+' : '\u2212') + by + ' vs' : 'Same as') + ' your usual ' + snapNum(r, r.mid) + ' (' + range + ')';
+}
 function measureTile(r, old) {
   const m = r.m;
   const [word, colour] = SNAP_STATE[r.state], gone = r.state === 'missing';
   const li = snapTile((old ? '' : colour) + (gone ? ' is-missing' : ''), r.absolute ? 'Wrist temperature' : m.name, gone ? DASH : snapNum(r, r.value), gone ? '' : m.unit, word);
   if (gone) {
     const L = r.last;
-    li.append(h('small', '', L ? 'Last: ' + snapNum(L, L.value) + ' ' + m.unit + ', ' + dayName(L.date) : 'Not sent by your wearable in the last 30 days'));
+    li.append(h('small', '', L ? 'Last: ' + snapNum(L, L.value) + ' ' + m.unit + ', ' + dayName(L.date) + (tabbed() && num(L.mid) ? '. ' + snapUsual(L) : '') : 'Not sent by your wearable in the last 30 days'));
     return li;
   }
   if (r.state === 'learning') li.append(h('small', '', r.nights + ' of ' + r.need + ' nights'));
-  else li.append(h('small', '', 'Usual ' + snapNum(r, r.lo) + ' to ' + snapNum(r, r.hi)), snapLine(r), h('small', '', SNAP_DIR[r.direction] || 'Too few nights for a direction'));
+  else li.append(h('small', '', snapUsual(r)), snapLine(r), h('small', '', SNAP_DIR[r.direction] || 'Too few nights for a direction'));
   li.append(h('small', 'hl-snap-date', dayName(r.date) + (r.source && r.source !== (BY[r.date] || {}).source ? ', from ' + srcName(r.source) : '')));
   return li;
 }
