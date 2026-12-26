@@ -67,9 +67,9 @@ function quietBlood() {
     parts.push(h('p', 'hl-say', off.length ? count(off.length, 'result needs', 'results need') + ' a look' : 'Every result is in the usual range'));
     if (off.length) parts.push(markerFolds(off));
     if (ok.length) parts.push(fold('ok', 'hl-bfold', [ok.length + ' in the usual range'], [markerFolds(ok)]));
+    if (none.length) parts.push(fold('none', 'hl-bfold', [none.length + ' without a result, needed for biological age'], [h('p', 'hl-note', none.map(m => m.name).join(', '))]));
+    parts.push(h('p', 'hl-note', 'Yellow: borderline. Red: outside the usual range. Not a diagnosis.'));
   } else parts.push(labList(true));
-  if (none.length) parts.push(fold('none', 'hl-bfold', [none.length + ' without a result, needed for biological age'], [h('p', 'hl-note', none.map(m => m.name).join(', '))]));
-  if (B.has_results) parts.push(h('p', 'hl-note', 'Yellow: borderline. Red: outside the usual range. Not a diagnosis.'));
   const add = h('button', 'wz-button' + (B.has_results ? ' secondary' : ''), 'Add results'); add.type = 'button';
   add.onclick = () => openSheet('Add results', [actions()], 'lab');
   const left = h('div', 'hl-bcol'), right = h('div', 'hl-bcol');
