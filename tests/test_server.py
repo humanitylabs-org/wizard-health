@@ -1027,18 +1027,16 @@ class SnapshotTest(unittest.TestCase):
 class TabsTest(unittest.TestCase):
     """#43, #45: the four tabs' switch, and what Blood and Fitness show in them (web/tabs.js, run in node with a tiny page)."""
 
-    def test_switch_is_off_and_reaches_the_page_only_when_on(self):
+    def test_switch_is_gone_and_its_stored_value_cleared(self):
         sys.path.insert(0, str(ROOT / 'app'))
         import server as S
-        sw = next(x for x in S.SWITCHES if x['id'] == 'tabs')
-        self.assertEqual((sw['default'], sw['reason'], sw['issues']), (False, 'preference', ['humanitylabs-org/wizard-health#43', 'humanitylabs-org/wizard-health#45', 'humanitylabs-org/wizard-os#1867']))
+        self.assertNotIn('tabs', [x['id'] for x in S.SWITCHES])
+        self.assertIn('tabs', S.RETIRED_SWITCHES)
         old = S.switch_on
         try:
             S.switch_on = lambda i: False
-            self.assertNotIn('tabs', S.status_info())
-            S.switch_on = lambda i: i == 'tabs'
             st = S.status_info()
-            self.assertIs(st['tabs'], True)
+            self.assertNotIn('tabs', st)
             self.assertNotIn('snapshot', st)
         finally:
             S.switch_on = old
@@ -1051,7 +1049,7 @@ class TabsTest(unittest.TestCase):
     const profileForm = () => h('form'), fillRows = (dl, rows) => { dl.rows = rows; }, join = xs => xs.join(', '), s = () => h('svg');
     const words = n => (typeof n === 'string' ? [n] : [...(n.text ? [n.text] : []), ...n.kids.flatMap(words)]).map(t => t.trim()).filter(Boolean);
     const all = (n, tag) => typeof n === 'string' ? [] : [...(n.tag === tag ? [n] : []), ...n.kids.flatMap(k => all(k, tag))];
-    let sheet = null, sel = null, BY = {}, FIT = null, B = null, ST = { tabs: true }; const hasData = () => true, srcName = String, closeSheet = () => {}, inkFor = () => '';
+    let sheet = null, sel = null, BY = {}, FIT = null, B = null, ST = null; const hasData = () => true, srcName = String, closeSheet = () => {}, inkFor = () => '';
     const openSheet = (t, n) => { sheet = [t, n]; };
     const takeCard = t => h('section', 'take', t), HealthTakeaway = { fitness: () => 'fit words', blood: () => 'blood words' };
     """

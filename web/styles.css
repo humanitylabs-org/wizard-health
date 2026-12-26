@@ -275,7 +275,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hl-blood { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; margin-top: 22px; }
 .hl-blood h3 { margin: 0; font-size: 15px; font-weight: 700; }
 .hl-bage .hl-bnote { font-size: 12.5px; opacity: .85; }
-.hl-bage .hl-expand.hl-bchange, .hl-fit-vo2 .hl-expand.hl-bchange { display: inline-flex; justify-self: start; }
+.hl-bage .hl-expand.hl-bchange { display: inline-flex; justify-self: start; }
 .hl-bbirth { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .hl-bbirth label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
 .hl-bbirth label small { font-weight: 400; }
@@ -295,9 +295,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hl-blab-fast { margin: 0; font-size: 15px; font-weight: 600; }
 .hl-blab-opt { margin: 0; font-size: 14px; color: var(--ink-2); }
 .hl-bmarkers { display: grid; margin: 0; padding: 0; list-style: none; }
-.hl-bm { display: flex; align-items: center; gap: 10px; padding: 10px 2px; border-top: 1px solid var(--line); }
 .hl-bsq { flex: none; width: 14px; height: 14px; border-radius: 4px; background: var(--c, var(--cell0)); outline: 1px solid var(--cell-edge); outline-offset: -1px; }
-.hl-bm .hl-src-main b { font-size: 14.5px; }
 .hl-bv { flex: none; text-align: right; white-space: nowrap; }
 .hl-bv b { font-size: 17px; font-weight: 750; font-variant-numeric: tabular-nums; }
 .hl-bv small { font-size: 12px; color: var(--ink-3); }
@@ -333,7 +331,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @container wz-app (min-width: 680px) { .hl-snap { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @container wz-app (min-width: 1100px) { .hl-snap { grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr)); } .hl-snap-both { grid-column: auto; } }
 
-/* ---------- Four tabs (#43, #45, switch tabs): the picker in every window, one area at a time (tabs.js) ---------- */
+/* ---------- Four tabs (#43, #45): the picker in every window, one area at a time (tabs.js) ---------- */
 .hl-app.hl-tabs:not([data-tab="snapshot"]) .hl-snapshot,
 .hl-app.hl-tabs:not([data-tab="activity"]) .hl-fit,
 .hl-app.hl-tabs:not([data-tab="blood"]) #blood,
@@ -382,7 +380,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .hl-app.hl-tabs .hl-top { --wz-gutter: 28px; position: absolute; top: 6px; right: 0; }
 }
 
-/* ---------- One takeaway on top (wizard-os 1867, switch tabs): Snapshot, Fitness and Blood open on one card like Activity's
+/* ---------- One takeaway on top (wizard-os 1867): Snapshot, Fitness and Blood open on one card like Activity's
  * (takeaway.js); every value is a short row under it, or beside it in a wide window, and the rest opens with a tap ---------- */
 .hl-addres { justify-self: start; }
 .hl-app.hl-tabs :is(.hl-snapshot, .hl-blood) .hl-bmarkers > li:first-child .hl-brow { border-top: 0; }
