@@ -1041,13 +1041,13 @@ class SnapshotTest(unittest.TestCase):
 
 
 class TabsTest(unittest.TestCase):
-    """#43: the five tabs' switch, and what the quiet Blood tab puts first (web/tabs.js, run in node with a tiny page)."""
+    """#43, #45: the four tabs' switch, and what Blood and Fitness show in them (web/tabs.js, run in node with a tiny page)."""
 
     def test_switch_is_off_and_reaches_the_page_only_when_on(self):
         sys.path.insert(0, str(ROOT / 'app'))
         import server as S
         sw = next(x for x in S.SWITCHES if x['id'] == 'tabs')
-        self.assertEqual((sw['default'], sw['reason'], sw['issues']), (False, 'preference', ['humanitylabs-org/wizard-health#43']))
+        self.assertEqual((sw['default'], sw['reason'], sw['issues']), (False, 'preference', ['humanitylabs-org/wizard-health#43', 'humanitylabs-org/wizard-health#45']))
         old = S.switch_on
         try:
             S.switch_on = lambda i: False
@@ -1059,30 +1059,55 @@ class TabsTest(unittest.TestCase):
         finally:
             S.switch_on = old
 
+    PAGE = """
+    const node = (tag, cls, text) => ({ tag, cls, text, kids: [], append(...x) { this.kids.push(...x); }, get children() { return this.kids; } });
+    const h = node, DASH = '-', num = v => typeof v === 'number', cap = x => x, fmtV = String, fmtD = String, dayName = String, short = String;
+    const BCLS = {}, BWORD = {}, trend = () => null, trendLine = () => h('svg'), labList = () => h('lab'), ageCard = () => h('age'), actions = () => h('actions');
+    const profileForm = () => h('form'), fillRows = (dl, rows) => { dl.rows = rows; };
+    const snapTile = (cls, ...text) => { const li = h('li', cls); li.append(...text.filter(Boolean).map(t => h('i', '', t))); return li; };
+    const words = n => typeof n === 'string' ? [n] : [...(n.text ? [n.text] : []), ...n.kids.flatMap(words)];
+    const all = (n, tag) => typeof n === 'string' ? [] : [...(n.tag === tag ? [n] : []), ...n.kids.flatMap(k => all(k, tag))];
+    let sheet = null, FIT = null, B = null; const openSheet = (t, n) => { sheet = [t, n]; };
+    """
+
+    def run_js(self, look):
+        code = self.PAGE + (ROOT / 'web' / 'tabs.js').read_text().replace("'use strict';", '', 1) + look
+        return json.loads(subprocess.run(['node', '-e', code], capture_output=True, text=True, check=True).stdout)
+
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
-    def test_quiet_blood_puts_what_is_off_first(self):
-        """Red, then yellow, in the open; green and untested markers folded; every way to add results behind one button."""
-        page = """
-        const node = (tag, cls, text) => ({ tag, cls, text, kids: [], append(...x) { this.kids.push(...x); }, get children() { return this.kids; } });
-        const h = node, BCLS = {}, BWORD = { red: 'r', yellow: 'y' }, fmtV = String, fmtD = String, cap = x => x, trend = () => null;
-        const fillRows = () => {}, labList = () => h('lab'), ageCard = () => h('age'), actions = () => h('actions'), hasData = () => true;
-        let sheet = null; const openSheet = (t, n) => { sheet = n[0].tag; }, ST = { tabs: true };
-        const M = (id, colour, core) => ({ id, name: id, gloss: '', usual: '', unit: '', colour, core, latest: colour === 'grey' ? null : { value: 1 }, history: [] });
-        const B = { has_results: true, birth_date: null, markers: [M('g1', 'green'), M('y1', 'yellow'), M('g2', 'green'), M('r1', 'red'), M('n1', 'grey', true), M('n2', 'grey')] };
-        """
-        look = """
-        const [, right] = quietBlood();
-        const names = n => typeof n === 'string' ? [] : [...(n.tag === 'b' && /^[a-z]\\d$/.test(n.text) ? [n.text] : []), ...n.kids.flatMap(names)];
-        const folded = right.kids.filter(k => k.tag === 'details');
-        right.kids.find(k => k.text === 'Add results').onclick();
-        console.log(JSON.stringify({ say: right.kids[0].text, open: names(right.kids[1]), folds: folded.map(k => [k.kids[0].kids[0], k.open, names(k)]), sheet }));
-        """
-        code = page + (ROOT / 'web' / 'tabs.js').read_text().replace("'use strict';", '', 1) + look
-        out = json.loads(subprocess.run(['node', '-e', code], capture_output=True, text=True, check=True).stdout)
+    def test_blood_lists_every_result_with_what_is_off_first(self):
+        """Every result is in the open with value, unit, range, date and status; a tap shows its history."""
+        out = self.run_js("""
+        const M = (id, colour, core) => ({ id, name: id, gloss: '', usual: '1-2 u', unit: 'u', colour, core, latest: colour === 'grey' ? null : { value: 3, date: 'd2' },
+          history: colour === 'grey' ? [] : [{ value: 1, date: 'd1', colour: 'green' }, { value: 3, date: 'd2', colour }] });
+        B = { has_results: true, markers: [M('g1', 'green'), M('y1', 'yellow'), M('g2', 'green'), M('r1', 'red'), M('n1', 'grey', true), M('n2', 'grey')] };
+        const [left] = bloodRows(), rows = all(left, 'li');
+        all(rows[0], 'button')[0].onclick();
+        const history = sheet[1].find(n => n.tag === 'dl').rows; all(left, 'button')[0].onclick();
+        console.log(JSON.stringify({ say: words(left)[0], rows: rows.map(words), folds: all(left, 'details').length, history, add: sheet[1][0].tag }));
+        """)
         self.assertEqual(out['say'], '2 results need a look')
-        self.assertEqual(out['open'], ['r1', 'y1'])
-        self.assertEqual(out['folds'], [['2 in the usual range', False, ['g1', 'g2']], ['1 without a result, needed for biological age', False, []]])
-        self.assertEqual(out['sheet'], 'actions')
+        self.assertEqual([r[0] for r in out['rows']], ['r1', 'y1', 'g1', 'g2', 'n1'])
+        self.assertEqual(out['rows'][0], ['r1', 'Range 1-2 u \u00b7 d2', '3', ' u', 'Out of range'])
+        self.assertEqual([r[-1] for r in out['rows'][1:]], ['Borderline', 'In range', 'In range', 'No result yet'])
+        self.assertEqual(out['folds'], 0)
+        self.assertEqual(out['history'], [['d2', '3 u', 'Out of range'], ['d1', '1 u', 'In range']])
+        self.assertEqual(out['add'], 'actions')
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_fitness_tiles_say_unit_kind_and_window_and_what_is_missing(self):
+        tiles = lambda fit: self.run_js("FIT = " + json.dumps(fit) + "; console.log(JSON.stringify(fitTiles().flatMap(n => all(n, 'li')).map(words)));")
+        trend = {'avg7': 53.6, 'avg30': 52.2, 'unit': 'bpm'}
+        full = {'to': '2026-10-20', 'sex': 'male', 'birth_date': '1984-05-01', 'resting_hr': trend, 'hrv': dict(trend, avg7=None, unit='ms'),
+                'vo2max': {'value': 44.5, 'unit': 'ml/kg/min', 'kind': 'estimate', 'days': 28, 'age': 32.1, 'real_age': 42.6, 'note': ''}}
+        vo2, rhr, hrv = tiles(full)
+        self.assertEqual(vo2, ['VO\u2082 max', '44.5', 'ml/kg/min', 'Estimated', 'VO\u2082 max age 32 \u00b7 real age 43', '30-day median, 28 readings'])
+        self.assertEqual(rhr, ['Resting heart rate', '54', 'bpm', '7-day average', '30-day average 52 bpm'])
+        self.assertEqual(hrv[1:], ['-', 'No reading this week', '30-day average 52 ms'])       # never an old number as this week's
+        self.assertEqual(tiles(dict(full, vo2max=dict(full['vo2max'], kind='measured')))[0][3], 'Measured')
+        none = {'avg7': None, 'avg30': None, 'unit': 'bpm'}
+        for t in tiles(dict(full, vo2max=None, resting_hr=none, hrv=none)):
+            self.assertEqual(t[1:], ['-', 'No reading', 'None in the last 30 days'])
 
 
 class ViewTest(unittest.TestCase):

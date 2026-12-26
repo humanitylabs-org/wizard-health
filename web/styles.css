@@ -333,12 +333,11 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @container wz-app (min-width: 680px) { .hl-snap { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @container wz-app (min-width: 1100px) { .hl-snap { grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr)); } .hl-snap-both { grid-column: auto; } }
 
-/* ---------- Five tabs (#43, switch tabs): the picker in every window, one area at a time (tabs.js) ---------- */
+/* ---------- Four tabs (#43, #45, switch tabs): the picker in every window, one area at a time (tabs.js) ---------- */
 .hl-app.hl-tabs:not([data-tab="snapshot"]) .hl-snapshot,
-.hl-app.hl-tabs:not([data-tab="fitness"]) .hl-fit,
 .hl-app.hl-tabs:not([data-tab="blood"]) #blood,
 .hl-app.hl-tabs:not([data-tab="activity"], [data-tab="recovery"]) :is(.hl-panels, .hl-legend),
-.hl-app.hl-tabs:is([data-tab="fitness"], [data-tab="blood"]) :is(.hl-screen, .hl-when-row, .hl-reply),
+.hl-app.hl-tabs[data-tab="blood"] :is(.hl-screen, .hl-when-row, .hl-reply),
 .hl-app.hl-tabs .hl-panel:not(.is-on) { display: none; }
 .hl-app.hl-tabs .hl-blood { display: grid; margin-top: 4px; }
 .hl-app.hl-tabs .hl-top { flex: none; display: flex; align-items: center; padding: 6px var(--wz-gutter, 12px) 2px; }
@@ -346,23 +345,21 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hl-app.hl-tabs .hl-srcdot { position: static; margin-right: -14px; }
 .hl-app.hl-tabs .hl-title { padding-right: 2px; }
 .hl-bcol { display: grid; align-content: start; gap: 12px; min-width: 0; }
-.hl-bcol summary, .hl-focus summary { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; list-style: none; }
-.hl-bcol summary::-webkit-details-marker { display: none; }
-.hl-bcol summary::after { content: ""; flex: none; width: 6px; height: 6px; margin: -3px 4px 0 0; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); }
-.hl-bcol details[open] > summary::after { margin-top: 4px; transform: rotate(-135deg); }
-.hl-bfold > summary { font-size: 14px; font-weight: 650; color: var(--ink-2); }
-.hl-bfold > summary::after { margin-left: auto; }
-.hl-bd { border-top: 1px solid var(--line); }
-.hl-bd > summary { padding: 6px 2px; }
-.hl-bdet { display: grid; gap: 6px; padding: 0 2px 12px 26px; }
-.hl-bdet .hl-note { margin: 0; }
-.hl-bmore > summary { font-size: 14px; font-weight: 700; }
-.hl-bmore[open] { display: grid; gap: 8px; }
+.hl-btop { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.hl-btop .wz-button { flex: none; }
+.hl-brow { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 6px 2px; border: 0; border-top: 1px solid var(--line); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.hl-brow:hover b { text-decoration: underline; }
+.hl-brow .hl-bstat { display: block; font-weight: 650; color: var(--ink-2); }
+.hl-app.hl-tabs .hl-fit { grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 8px 0; }
+.hl-fit > .hl-note { margin: 0; }
+.hl-fit .hl-bchange { display: inline-flex; justify-self: start; }
 @container wz-app (max-width: 679.98px) {
-  /* five labels on a phone: a size smaller, and Recovery & Sleep may take two lines */
+  /* four labels on a phone: a size smaller, and the long ones may take two lines */
   .hl-app.hl-tabs .hl-seg button { flex: 1 1 auto; padding: 0 4px; font-size: 13px; line-height: 1.15; white-space: normal; }
+  .hl-fit .hl-snap-tile:first-child { grid-column: 1 / -1; }
 }
 @container wz-app (min-width: 680px) {
+  .hl-fit .hl-snap { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .hl-app.hl-tabs .hl-dock { display: block; padding: 8px 20px 0; border-top: 0; }
   .hl-app.hl-tabs .hl-seg { width: max-content; }
   .hl-app.hl-tabs .hl-seg button { padding: 0 16px; }
@@ -375,8 +372,9 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .hl-app.hl-tabs { position: relative; }
   .hl-app.hl-tabs .hl-dock { padding: 8px 28px 6px; }
   .hl-app.hl-tabs .hl-top { --wz-gutter: 28px; position: absolute; top: 6px; right: 0; }
-  .hl-app.hl-tabs .hl-panel[data-m="activity"] { grid-template: auto auto / repeat(2, minmax(0, 1fr)); column-gap: 18px; }
-  .hl-app.hl-tabs .hl-panel[data-m="activity"] .hl-title { grid-column: 1 / -1; }
-  .hl-app.hl-tabs .hl-blood { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; }
-  .hl-app.hl-tabs .hl-blood > :is(.hl-title, .hl-bcheck) { grid-column: 1 / -1; }
+  .hl-app.hl-tabs .hl-panel[data-m="activity"] { grid-template: auto auto 1fr / repeat(2, minmax(0, 1fr)); column-gap: 18px; }
+  .hl-app.hl-tabs .hl-panel[data-m="activity"] .hl-graph { grid-area: 2 / 2 / span 2; align-self: start; }
+  .hl-app.hl-tabs .hl-panel[data-m="activity"] > .hl-title { grid-column: 1 / -1; }
+  .hl-app.hl-tabs #blood { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 12px 24px; }
+  .hl-app.hl-tabs #blood > :is(.hl-title, .hl-bcheck) { grid-column: 1 / -1; }
 }
