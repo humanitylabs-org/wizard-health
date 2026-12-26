@@ -1041,23 +1041,15 @@ class SnapshotTest(unittest.TestCase):
 
 
 class TabsTest(unittest.TestCase):
-    """#43, #45: the four tabs' switch, and what Blood and Fitness show in them (web/tabs.js, run in node with a tiny page)."""
+    """#43, #45: the four tabs, on for everyone, and what Blood and Fitness show in them (web/tabs.js, run in node
+    with a tiny page)."""
 
-    def test_switch_is_off_and_reaches_the_page_only_when_on(self):
+    def test_switch_is_gone_and_tabs_are_simply_the_page(self):
         sys.path.insert(0, str(ROOT / 'app'))
         import server as S
-        sw = next(x for x in S.SWITCHES if x['id'] == 'tabs')
-        self.assertEqual((sw['default'], sw['reason'], sw['issues']), (False, 'preference', ['humanitylabs-org/wizard-health#43', 'humanitylabs-org/wizard-health#45']))
-        old = S.switch_on
-        try:
-            S.switch_on = lambda i: False
-            self.assertNotIn('tabs', S.status_info())
-            S.switch_on = lambda i: i == 'tabs'
-            st = S.status_info()
-            self.assertIs(st['tabs'], True)
-            self.assertNotIn('snapshot', st)
-        finally:
-            S.switch_on = old
+        self.assertNotIn('tabs', [x['id'] for x in S.SWITCHES])
+        self.assertIn('tabs', S.RETIRED_SWITCHES)
+        self.assertNotIn('tabs', S.status_info())
 
     PAGE = """
     const node = (tag, cls, text) => ({ tag, cls, text, kids: [], append(...x) { this.kids.push(...x); }, get children() { return this.kids; },
@@ -1067,7 +1059,7 @@ class TabsTest(unittest.TestCase):
     const profileForm = () => h('form'), fillRows = (dl, rows) => { dl.rows = rows; }, join = xs => xs.join(', '), s = () => h('svg');
     const words = n => (typeof n === 'string' ? [n] : [...(n.text ? [n.text] : []), ...n.kids.flatMap(words)]).map(t => t.trim()).filter(Boolean);
     const all = (n, tag) => typeof n === 'string' ? [] : [...(n.tag === tag ? [n] : []), ...n.kids.flatMap(k => all(k, tag))];
-    let sheet = null, sel = null, BY = {}, FIT = null, B = null, ST = { tabs: true }; const hasData = () => true;
+    let sheet = null, sel = null, BY = {}, FIT = null, B = null; const hasData = () => true;
     const openSheet = (t, n) => { sheet = [t, n]; };
     """
 
@@ -1098,20 +1090,19 @@ class TabsTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_snapshot_says_how_far_from_usual_and_leaves_the_goal_to_activity(self):
-        """Only with tabs: the distance from the owner's usual, and activity vs recovery without the day's goal."""
+        """The distance from the owner's usual, and activity vs recovery without the day's goal (said once, on Activity)."""
         days = SnapshotTest().days(resting_hr_bpm=58, hrv_ms=62)
         look = """
         const SCALE = { activity: { cls: () => 'c-md' } }, rec4 = () => ({}), recov = () => null;
         const focusOf = m => m === 'activity' ? { value: '14', of: 'active minutes', chip: 'Room to push', say: '8 to go' } : { value: '71%', say: '' };
         BY = DAYS; const rows = module.exports.snapshot(DAYS, DAY, false).measures;
-        console.log(JSON.stringify([true, false].map(tabs => { ST = { tabs }; return { usual: rows.map(snapUsual), tile: words(measureTile(rows[0], false)), both: words(balanceTile(DAY)) }; })));
+        console.log(JSON.stringify({ usual: rows.map(snapUsual), tile: words(measureTile(rows[0], false)), both: words(balanceTile(DAY)) }));
         """
-        on, off = self.run_js('const DAYS = ' + json.dumps(days) + ', DAY = ' + json.dumps(END.isoformat()) + ';' + look)
-        self.assertEqual(on['usual'], ['+7 vs your usual 51 (48 to 54)', 'Same as your usual 62 (57 to 67)', 'Usual −0.3 to +0.3', 'Same as your usual 15.0 (14.3 to 15.7)'])
-        self.assertEqual(off['usual'][:2], ['Usual 48 to 54', 'Usual 57 to 67'])
-        self.assertIn(on['usual'][0], on['tile'])
-        self.assertEqual(on['both'], ['Activity vs recovery', '14', 'active minutes', 'vs', '71%', 'recovery', END.isoformat()])
-        self.assertIn('Room to push', off['both']); self.assertIn('8 to go', off['both'])
+        out = self.run_js('const DAYS = ' + json.dumps(days) + ', DAY = ' + json.dumps(END.isoformat()) + ';' + look)
+        self.assertEqual(out['usual'], ['+7 vs your usual 51 (48 to 54)', 'Same as your usual 62 (57 to 67)', 'Usual −0.3 to +0.3', 'Same as your usual 15.0 (14.3 to 15.7)'])
+        self.assertIn(out['usual'][0], out['tile'])
+        self.assertEqual(out['both'], ['Activity vs recovery', '14', 'active minutes', 'vs', '71%', 'recovery', END.isoformat()])
+        self.assertNotIn('Room to push', out['both']); self.assertNotIn('8 to go', out['both'])
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_fitness_tiles_say_unit_kind_and_window_and_what_is_missing(self):
@@ -1640,14 +1631,16 @@ class ManualLogTest(unittest.TestCase):
         S = self.S
         self.assertNotIn('manual-log', [x['id'] for x in S.SWITCHES])
         self.assertNotIn('blood-results', [x['id'] for x in S.SWITCHES])
+        self.assertNotIn('tabs', [x['id'] for x in S.SWITCHES])
         d = self.tmp / 'sw-5'; d.mkdir()
         old = os.environ.get('WIZARD_SWITCHES_DIR'); os.environ['WIZARD_SWITCHES_DIR'] = str(d)
         try:
-            (d / 'switches.json').write_text(json.dumps({'manual-log': False, 'blood-results': False, 'report-yesterday-activity': True}))
+            (d / 'switches.json').write_text(json.dumps({'manual-log': False, 'blood-results': False, 'tabs': False, 'report-yesterday-activity': True}))
             S.forget_retired_switches()
             self.assertEqual(json.loads((d / 'switches.json').read_text()), {'report-yesterday-activity': True})
             self.assertNotIn('manual-log', [x['id'] for x in S.switches_doc()['switches']])
             self.assertNotIn('blood-results', [x['id'] for x in S.switches_doc()['switches']])
+            self.assertNotIn('tabs', [x['id'] for x in S.switches_doc()['switches']])
         finally:
             if old is None: os.environ.pop('WIZARD_SWITCHES_DIR', None)
             else: os.environ['WIZARD_SWITCHES_DIR'] = old

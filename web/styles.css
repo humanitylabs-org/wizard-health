@@ -146,8 +146,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hl-tip { position: absolute; z-index: 5; padding: 5px 9px; border-radius: 6px; background: var(--ink); color: var(--canvas); font-size: 12px; font-weight: 600; white-space: nowrap; pointer-events: none; }
 .hl-tip::after { content: ""; position: absolute; top: 100%; left: calc(var(--ax, 50%) - 5px); border: 5px solid transparent; border-top-color: var(--ink); }
 
-/* The fold: a foldable card shows its value, word and sentence; one tap unfolds the details in place. Phones fold
- * every card; tiled desktop windows fold the slim Recovery and Sleep quarters; wide ones show every detail. */
+/* The old per-card expand button only ever showed for the fold (now gone: tabs.js always keeps .fexp hidden,
+ * CSS below) or for "Compared with men/women" (.hl-bchange, shown unconditionally near its own card). */
 .hl-expand { display: none; align-items: center; gap: 7px; justify-self: start; min-height: 36px; margin: -4px 0 -6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
 .hl-expand::after { content: ""; width: 6px; height: 6px; margin-top: -3px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); }
 .hl-expand[aria-expanded="true"] { font-size: 0; min-height: 28px; justify-self: center; }
@@ -158,14 +158,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .hl-panel:not(.is-on) { display: none; }
   .hl-panels { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 26px; }   /* Recovery, then Sleep under it */
   .hl-focus { cursor: pointer; -webkit-tap-highlight-color: transparent; }
-  .hl-app:not(.hl-tabs) .hl-focus:not(.is-open) :is(.fkv, .fstages, .ffrom) { display: none; }
-  .hl-expand { display: inline-flex; }
   .hl-scroll { padding-bottom: var(--wz-space-4, 16px); }   /* the bottom bar carries the safe-area clearance */
-}
-@container wz-app (min-width: 680px) and (max-width: 1099.98px) {
-  .hl-app:not(.hl-tabs) .hl-panel:not([data-m="activity"]) .hl-focus { cursor: pointer; }
-  .hl-app:not(.hl-tabs) .hl-panel:not([data-m="activity"]) .hl-focus:not(.is-open) :is(.fkv, .fstages, .ffrom) { display: none; }
-  .hl-app:not(.hl-tabs) .hl-panel:not([data-m="activity"]) .hl-expand { display: inline-flex; }
 }
 /* wide windows: all three side by side, no picker. Columns (not stacked rows) so all three fit above the fold even in a
  * tiled desktop window; subgrid lines the titles, cards, squares and legends up across the columns, and the three graphs
@@ -333,7 +326,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @container wz-app (min-width: 680px) { .hl-snap { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @container wz-app (min-width: 1100px) { .hl-snap { grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr)); } .hl-snap-both { grid-column: auto; } }
 
-/* ---------- Four tabs (#43, #45, switch tabs): the picker in every window, one area at a time (tabs.js) ---------- */
+/* ---------- Four tabs (#43, #45): the picker in every window, one area at a time (tabs.js) ---------- */
 .hl-app.hl-tabs:not([data-tab="snapshot"]) .hl-snapshot,
 .hl-app.hl-tabs:not([data-tab="activity"]) .hl-fit,
 .hl-app.hl-tabs:not([data-tab="blood"]) #blood,

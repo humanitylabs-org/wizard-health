@@ -309,13 +309,12 @@ for (const root of document.querySelectorAll('.hl-panel')) {
   const m = root.dataset.m, refs = {}, q = c => refs[c] || (refs[c] = root.querySelector('.' + c));
   P[m] = { m, root, q, cells: q('hl-cells'), months: q('hl-months'), sc: q('hl-gscroll'), gin: q('hl-gin'), graph: q('hl-graph'), tip: q('hl-tip'), G: {} };
 }
-// Panels the window shows right now (hidden ones have no width to size a graph by).
-// Narrow windows have two tabs: Activity, and Recovery with Sleep under it.
-const TAB = { activity: ['activity'], recovery: ['recovery', 'sleep'], blood: [], snapshot: [] };   // no panels: Blood (blood.js), and with tabs (tabs.js) Snapshot
-const visible = () => wide() && !tabbed() ? METRICS.map(m => P[m]) : TAB[METRIC].map(m => P[m]);
-// Tiled desktop windows fold the slim Recovery and Sleep cards (keep 1100 in step with styles.css); phones fold every card.
-// With tabs no card folds: its figures are always in the open.
-const foldable = m => !tabbed() && (!wide() || (m !== 'activity' && app.clientWidth < 1100));
+// Panels the window shows right now (hidden ones have no width to size a graph by). With four tabs, only the picked
+// metric's panels are ever visible (never every metric side by side): Activity, or Recovery with Sleep under it.
+const TAB = { activity: ['activity'], recovery: ['recovery', 'sleep'], blood: [], snapshot: [] };   // no panels: Blood (blood.js), Snapshot (tabs.js)
+const visible = () => TAB[METRIC].map(m => P[m]);
+// No card folds: every figure is always in the open (tabs.js keeps the expand button hidden).
+const foldable = () => false;
 
 function renderAll() {
   const data = hasData();

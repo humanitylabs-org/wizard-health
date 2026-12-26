@@ -35,12 +35,7 @@ function renderBlood() {
   if (B.to_check.length) parts.push(checkBlock());
   const waiting = B.reports.filter(r => r.state === 'needs_reading');
   if (waiting.length) parts.push(waitBlock(waiting));
-  if (quietOn()) { parts.splice(1, 1); parts.push(...bloodRows()); }   // tabs.js
-  else {
-    parts.push(actions());
-    if (!B.has_results) parts.push(labList(true));
-    parts.push(markerList());
-  }
+  parts.splice(1, 1); parts.push(...bloodRows());   // tabs.js
   box.replaceChildren(...parts);
   const card = box.querySelector('.hl-bage');
   if (card && typeof inkFor === 'function') card.dataset.on = inkFor(card);
@@ -206,7 +201,7 @@ function openPaste() {
     try {
       const r = await api('api/blood/text', { text: t.value });
       useBlood(r); closeSheet();
-      if (quietOn()) el('blood').scrollIntoView({ block: 'start' });      // Add results sits below the rows to check
+      el('blood').scrollIntoView({ block: 'start' });      // Add results sits below the rows to check
       say(r.found ? 'Found ' + r.found + (r.found === 1 ? ' result' : ' results') + '. Check them and tap Save.' : 'No results found in that text. Try Add a value.', r.found ? 'note' : 'error');
     } catch (err) { say(err.message, 'error'); go.disabled = false; }
   };
@@ -233,24 +228,6 @@ function trend(m) {
   svg.append(s('polyline', { points: xy.map(p => p.join(',')).join(' '), fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5' }));
   xy.forEach((p, i) => { const c = s('circle', { cx: p[0], cy: p[1], r: '3', class: 'hl-bdot ' + BCLS[pts[i].colour] }); svg.append(c); });
   return svg;
-}
-function markerList() {
-  const ul = h('ul', 'hl-bmarkers');
-  const shown = B.markers.filter(m => m.core || m.latest);
-  for (const m of shown) {
-    const li = h('li', 'hl-bm');
-    const dot = h('i', 'hl-bsq ' + BCLS[m.colour]); dot.title = BWORD[m.colour];
-    const name = h('span', 'hl-src-main'); name.append(h('b', '', m.name + ' \u00b7 ' + m.gloss),
-      h('small', '', m.latest ? fmtD(m.latest.date) + ' \u00b7 ' + BWORD[m.colour] + ' (' + m.usual + ')' : 'No result yet' + (m.core ? ' \u00b7 needed for biological age' : '')));
-    const val = h('span', 'hl-bv'); if (m.latest) { val.append(h('b', '', fmtV(m.latest.value)), h('small', '', ' ' + m.unit)); } else val.append(h('small', '', m.unit));
-    li.append(dot, name);
-    const tr = trend(m); if (tr) li.append(tr);
-    li.append(val);
-    ul.append(li);
-  }
-  const p = h('p', 'hl-note', 'Green: in the usual healthy range. Yellow: borderline. Red: outside it. Grey: no result yet. Plain guidance only, not a diagnosis.');
-  const wrap = h('div', ''); wrap.append(ul, p);
-  return wrap;
 }
 
 loadBlood();

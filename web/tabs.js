@@ -1,9 +1,9 @@
 'use strict';
-// Four tabs (switch `tabs`, #43, #45): Snapshot, Activity & Fitness, Recovery & Sleep and Blood, one at a time in every window.
-// The picker is the bottom bar the narrow window already has: wide windows get it across the top. Off, the page is as it
-// was. Uses app.js's helpers; app.js calls layoutTabs() whenever it draws or its width changes.
-const quietOn = () => !!(ST && ST.tabs);              // the switch: Blood is one list, also before any wearable is connected
-const tabbed = () => quietOn() && hasData();          // the four tabs: only once there are days to show
+// Four tabs (#43, #45): Snapshot, Activity & Fitness, Recovery & Sleep and Blood, one at a time in every window.
+// The picker is the bottom bar the narrow window already has: wide windows get it across the top. Health opens on
+// Snapshot once there are days to show (before that, the connect screen). Uses app.js's helpers; app.js calls
+// layoutTabs() whenever it draws or its width changes.
+const tabbed = () => hasData();          // the four tabs: only once there are days to show
 
 // One button of the picker, made the first time it is asked for
 function tabButton(m, text) {
@@ -16,13 +16,12 @@ function tabButton(m, text) {
   return b;
 }
 
-let tabsOn = false, drawnAs = 'false false';
+let tabsOn = false;
 function layoutTabs() {
+  const was = tabsOn;
   switchTabs();
   // blood.js and fitness.js load after the first draw from the cached copy; they show themselves then
-  const as = quietOn() + ' ' + tabsOn;
-  if (as === drawnAs) return;
-  drawnAs = as;
+  if (tabsOn === was) return;
   if (typeof showBlood === 'function') showBlood();
   if (typeof showFitness === 'function') showFitness();
 }
