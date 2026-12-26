@@ -31,11 +31,11 @@ function useBlood(r) { if (r && r.blood) { B = r.blood; renderBlood(); } }
 function renderBlood() {
   const box = el('blood');
   const head = h('h2', 'hl-title'); head.append(h('span', 'tname', 'Blood'), ' ', h('span', 'tgloss', 'lab results'));
-  const parts = [head, ageCard()];
+  const parts = [head];
   if (B.to_check.length) parts.push(checkBlock());
   const waiting = B.reports.filter(r => r.state === 'needs_reading');
   if (waiting.length) parts.push(waitBlock(waiting));
-  parts.splice(1, 1); parts.push(...bloodRows());       // tabs.js
+  parts.push(...bloodRows());                            // tabs.js: builds its own ageCard()
   box.replaceChildren(...parts);
   const card = box.querySelector('.hl-bage');
   if (card && typeof inkFor === 'function') card.dataset.on = inkFor(card);
