@@ -44,6 +44,7 @@ function renderBlood() {
   box.replaceChildren(...parts);
   const card = box.querySelector('.hl-bage');
   if (card && typeof inkFor === 'function') card.dataset.on = inkFor(card);
+  inkTakes();
 }
 
 // ---------- the headline: biological age next to real age ----------

@@ -42,7 +42,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 ROOT = Path(__file__).resolve().parent.parent if '__file__' in globals() else Path(os.environ.get('APP_ROOT', '.')).resolve()
 DATA = Path(os.environ.get('DATA_DIR', ROOT / '.data'))
 APP_ID = 'wizard-health'
-VERSION = '0.24.0'
+VERSION = '0.25.0'
 PREFIX = '/' + APP_ID
 PORT = os.environ.get('PORT', '8826')
 CONTRACT = 'wizard.health-data/1'
@@ -3101,8 +3101,8 @@ SWITCHES = [
      'default': False, 'issues': ['humanitylabs-org/wizard-health#5']},
     {'id': 'tabs', 'name': 'Health in four tabs',
      'description': 'Health opens on Snapshot, with Activity & Fitness, Recovery & Sleep and Blood each in its own tab. '
-                    'Fitness sits under the Activity card, and Blood lists every result, what is out of range first.',
-     'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#43', 'humanitylabs-org/wizard-health#45']},
+                    'Snapshot, Fitness and Blood each start with one card that says what to do, with every value under it.',
+     'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#43', 'humanitylabs-org/wizard-health#45', 'humanitylabs-org/wizard-os#1867']},
 ]
 _SW_CONTRACT = 'wizard.app-switches/1'
 _SW_ROUTE = _sw_re.compile(r'(?:/[a-z0-9][a-z0-9-]{0,62})?/api/switches/?')

@@ -1031,7 +1031,7 @@ class TabsTest(unittest.TestCase):
         sys.path.insert(0, str(ROOT / 'app'))
         import server as S
         sw = next(x for x in S.SWITCHES if x['id'] == 'tabs')
-        self.assertEqual((sw['default'], sw['reason'], sw['issues']), (False, 'preference', ['humanitylabs-org/wizard-health#43', 'humanitylabs-org/wizard-health#45']))
+        self.assertEqual((sw['default'], sw['reason'], sw['issues']), (False, 'preference', ['humanitylabs-org/wizard-health#43', 'humanitylabs-org/wizard-health#45', 'humanitylabs-org/wizard-os#1867']))
         old = S.switch_on
         try:
             S.switch_on = lambda i: False
@@ -1051,8 +1051,9 @@ class TabsTest(unittest.TestCase):
     const profileForm = () => h('form'), fillRows = (dl, rows) => { dl.rows = rows; }, join = xs => xs.join(', '), s = () => h('svg');
     const words = n => (typeof n === 'string' ? [n] : [...(n.text ? [n.text] : []), ...n.kids.flatMap(words)]).map(t => t.trim()).filter(Boolean);
     const all = (n, tag) => typeof n === 'string' ? [] : [...(n.tag === tag ? [n] : []), ...n.kids.flatMap(k => all(k, tag))];
-    let sheet = null, sel = null, BY = {}, FIT = null, B = null, ST = { tabs: true }; const hasData = () => true;
+    let sheet = null, sel = null, BY = {}, FIT = null, B = null, ST = { tabs: true }; const hasData = () => true, srcName = String, closeSheet = () => {}, inkFor = () => '';
     const openSheet = (t, n) => { sheet = [t, n]; };
+    const takeCard = t => h('section', 'take', t), HealthTakeaway = { fitness: () => 'fit words', blood: () => 'blood words' };
     """
 
     def run_js(self, look):
@@ -1065,52 +1066,127 @@ class TabsTest(unittest.TestCase):
         out = self.run_js("""
         const M = (id, colour, core) => ({ id, name: id, gloss: '', usual: '1-2 u', unit: 'u', colour, core, latest: colour === 'grey' ? null : { value: 3, date: 'd2' },
           history: colour === 'grey' ? [] : [{ value: 1, date: 'd1', colour: 'green' }, { value: 3, date: 'd2', colour }] });
-        B = { has_results: true, markers: [M('g1', 'green'), M('y1', 'yellow'), M('g2', 'green'), M('r1', 'red'), M('n1', 'grey', true), M('n2', 'grey')] };
-        const [left] = bloodRows(), rows = all(left, 'li');
+        B = { has_results: true, biological_age: { available: true, biological_age: 36.6, real_age: 42.6, difference: -6, date: 'd2' }, markers: [M('g1', 'green'), M('y1', 'yellow'), M('g2', 'green'), M('r1', 'red'), M('n1', 'grey', true), M('n2', 'grey')] };
+        const [left, right] = bloodRows(), rows = all(right, 'li');
         all(rows[0], 'button')[0].onclick();
         const history = sheet[1].find(n => n.tag === 'dl').rows; all(left, 'button')[0].onclick();
-        console.log(JSON.stringify({ say: words(left)[0], note: words(left).at(-1), rows: rows.map(words), folds: all(left, 'details').length, history, add: sheet[1][0].tag }));
+        console.log(JSON.stringify({ say: words(left)[0], note: words(right).at(-1), rows: rows.map(words), folds: all(right, 'details').length, history, add: sheet[1][0].tag }));
         """)
-        self.assertEqual(out['say'], '2 results need a look')
-        self.assertEqual([r[0] for r in out['rows']], ['r1', 'y1', 'g1', 'g2', 'n1'])
+        self.assertEqual(out['say'], 'blood words')       # the takeaway card, then the rows
+        self.assertEqual([r[0] for r in out['rows']], ['r1', 'y1', 'g1', 'g2', 'n1', 'Biological age'])
         self.assertEqual(out['rows'][0], ['r1', 'Range 1-2 u \u00b7 d2', '3', 'u', 'Out of range'])
-        self.assertEqual([r[-1] for r in out['rows'][1:]], ['Borderline', 'In range', 'In range', 'No result yet'])
+        self.assertEqual([r[-1] for r in out['rows'][1:]], ['Borderline', 'In range', 'In range', 'No result yet', '6 years younger'])
+        self.assertEqual(out['rows'][-1][1:3], ['Real age 43 \u00b7 d2', '37'])
         self.assertEqual(out['folds'], 0)
         self.assertIn('No result yet for n2.', out['note'])
         self.assertEqual(out['history'], [['d2', '3 u', 'Out of range'], ['d1', '1 u', 'In range']])
         self.assertEqual(out['add'], 'actions')
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
-    def test_snapshot_says_how_far_from_usual_and_leaves_the_goal_to_activity(self):
-        """Only with tabs: the distance from the owner's usual, and activity vs recovery without the day's goal."""
-        days = SnapshotTest().days(resting_hr_bpm=58, hrv_ms=62)
+    def test_snapshot_rows_say_how_far_from_usual_and_leave_the_goal_to_activity(self):
+        """Every reading in the open with its distance from usual, date and status; the two-week line behind a tap."""
+        days = SnapshotTest().days(resting_hr_bpm=58, hrv_ms=62, respiratory_rate=None)
         look = """
-        const SCALE = { activity: { cls: () => 'c-md' } }, rec4 = () => ({}), recov = () => null;
+        const rec4 = () => ({}), recov = () => null;
         const focusOf = m => m === 'activity' ? { value: '14', of: 'active minutes', chip: 'Room to push', say: '8 to go' } : { value: '71%', say: '' };
-        BY = DAYS; const rows = module.exports.snapshot(DAYS, DAY, false).measures;
-        console.log(JSON.stringify([true, false].map(tabs => { ST = { tabs }; return { usual: rows.map(snapUsual), tile: words(measureTile(rows[0], false)), both: words(balanceTile(DAY)) }; })));
+        BY = DAYS; const rows = all(snapRows(module.exports.snapshot(DAYS, DAY, false), DAY, false), 'li'), out = rows.map(words);
+        const taps = rows.slice(0, 4).map(r => { all(r, 'button')[0].onclick(); return sheet[1].flatMap(words); });
+        console.log(JSON.stringify({ rows: out, taps, line: all(rows[0], 'svg').length }));
         """
-        on, off = self.run_js('const DAYS = ' + json.dumps(days) + ', DAY = ' + json.dumps(END.isoformat()) + ';' + look)
-        self.assertEqual(on['usual'], ['+7 vs your usual 51 (48 to 54)', 'Same as your usual 62 (57 to 67)', 'Usual −0.3 to +0.3', 'Same as your usual 15.0 (14.3 to 15.7)'])
-        self.assertEqual(off['usual'][:2], ['Usual 48 to 54', 'Usual 57 to 67'])
-        self.assertIn(on['usual'][0], on['tile'])
-        self.assertEqual(on['both'], ['Activity vs recovery', '14', 'active minutes', 'vs', '71%', 'recovery', END.isoformat()])
-        self.assertIn('Room to push', off['both']); self.assertIn('8 to go', off['both'])
+        out = self.run_js('const DAYS = ' + json.dumps(days) + ', DAY = ' + json.dumps(END.isoformat()) + ';' + look)
+        day, before = END.isoformat(), (END - dt.timedelta(days=1)).isoformat()
+        self.assertEqual(out['rows'], [
+            ['Resting heart rate', '+7 vs your usual 51 \u00b7 ' + day, '58', 'bpm', 'Above usual'],
+            ['Heart rate variability (HRV)', 'Same as your usual 62 \u00b7 ' + day, '62', 'ms', 'In usual range'],
+            ['Wrist temperature change', 'Usual \u22120.3 to +0.3 \u00b7 ' + day, out['rows'][2][2], '\u00b0C', 'In usual range'],
+            ['Breathing rate', 'Last: 15.0 per min, ' + before, '-', 'No reading'],
+            ['Activity vs recovery', day, '14', 'active minutes', 'Recovery 71%']])
+        self.assertEqual(out['line'], 0)
+        self.assertIn('Your usual is 48 to 54 bpm', out['taps'][0][0])
+        self.assertIn('Your usual is 14.3 to 15.7 per min', out['taps'][3][0])
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
-    def test_fitness_tiles_say_unit_kind_and_window_and_what_is_missing(self):
-        tiles = lambda fit: self.run_js("FIT = " + json.dumps(fit) + "; console.log(JSON.stringify(fitTiles().flatMap(n => all(n, 'li')).map(words)));")
+    def test_fitness_rows_say_unit_kind_and_window_and_what_is_missing(self):
+        rows = lambda fit: self.run_js("FIT = " + json.dumps(fit) + "; console.log(JSON.stringify(fitRows().flatMap(n => all(n, 'li')).map(words)));")
         trend = {'avg7': 53.6, 'avg30': 52.2, 'unit': 'bpm'}
         full = {'to': '2026-10-20', 'sex': 'male', 'birth_date': '1984-05-01', 'resting_hr': trend, 'hrv': dict(trend, avg7=None, unit='ms'),
                 'vo2max': {'value': 44.5, 'unit': 'ml/kg/min', 'kind': 'estimate', 'days': 28, 'age': 32.1, 'real_age': 42.6, 'note': ''}}
-        vo2, rhr, hrv = tiles(full)
-        self.assertEqual(vo2, ['VO\u2082 max', '44.5', 'ml/kg/min', 'Estimated', 'VO\u2082 max age 32 \u00b7 real age 43', '30-day median, 28 readings'])
-        self.assertEqual(rhr, ['Resting heart rate', '54', 'bpm', '7-day average', '30-day average 52 bpm'])
-        self.assertEqual(hrv[1:], ['-', 'No reading this week', '30-day average 52 ms'])       # never an old number as this week's
-        self.assertEqual(tiles(dict(full, vo2max=dict(full['vo2max'], kind='measured')))[0][3], 'Measured')
+        vo2, rhr, hrv = rows(full)
+        self.assertEqual(vo2, ['VO\u2082 max', '30-day median, 28 readings', '44.5', 'ml/kg/min', 'Estimated'])
+        self.assertEqual(rhr, ['Resting heart rate', '7-day average \u00b7 30-day 52 bpm', '54', 'bpm'])
+        self.assertEqual(hrv[1:], ['30-day average 52 ms', '-', 'No reading this week'])       # never an old number as this week's
+        self.assertEqual(rows(dict(full, vo2max=dict(full['vo2max'], kind='measured')))[0][-1], 'Measured')
         none = {'avg7': None, 'avg30': None, 'unit': 'bpm'}
-        for t in tiles(dict(full, vo2max=None, resting_hr=none, hrv=none)):
-            self.assertEqual(t[1:], ['-', 'No reading', 'None in the last 30 days'])
+        for r in rows(dict(full, vo2max=None, resting_hr=none, hrv=none)):
+            self.assertEqual(r[1:], ['None in the last 30 days', '-', 'No reading'])
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is not installed')
+class TakeawayTest(unittest.TestCase):
+    """wizard-os#1867: the one takeaway on top of Snapshot, Fitness and Blood (web/takeaway.js, run in node)."""
+
+    def say(self, call):
+        code = 'const T = require(' + json.dumps(str(ROOT / 'web' / 'takeaway.js')) + '); console.log(JSON.stringify(' + call + '))'
+        return json.loads(subprocess.run(['node', '-e', code], capture_output=True, text=True, check=True).stdout)
+
+    def snap(self, when='today', last=True, **states):
+        rows = [{'m': {'id': k}, 'state': states.get(k, 'usual'), 'last': {} if last else None, 'need': 7} for k in ('rhr', 'hrv', 'temp', 'breath')]
+        return self.say('T.snapshot(' + json.dumps({'night': '2026-10-20', 'measures': rows}) + ',' + json.dumps(when) + ", 'Tue')")
+
+    def test_snapshot_says_what_to_do(self):
+        o = self.snap(rhr='above', temp='above', hrv='below')
+        self.assertEqual((o['cls'], o['value'], o['unit'], o['chip']), ('c-md', '3', 'of 4 unusual', 'Go easier'))
+        self.assertEqual(o['say'], 'Go easier today. Resting heart rate and wrist temperature are up, HRV is down.')
+        self.assertEqual(self.snap(temp='above')['say'], 'Wrist temperature is up. See if it settles tonight.')
+        # the good side of usual never asks for rest
+        self.assertEqual(self.snap(rhr='below', hrv='above')['say'], 'HRV is up, resting heart rate is down. Nothing to change today.')
+        o = self.snap()
+        self.assertEqual((o['cls'], o['value'], o['say']), ('c-hi', 'All usual', 'Nothing unusual overnight, so follow your Activity target.'))
+
+    def test_snapshot_never_shows_missing_as_normal(self):
+        o = self.snap(temp='missing', breath='learning')
+        self.assertNotIn('cls', o)
+        self.assertEqual((o['value'], o['unit']), ('2', 'of 4 usual'))
+        self.assertEqual(o['say'], 'No reading for wrist temperature. Still learning your usual breathing rate. The rest is as usual.')
+        gone = dict(rhr='missing', hrv='missing', temp='missing', breath='missing')
+        for o in (self.snap(**gone), self.snap(last=False, **gone), self.snap(when='old')):
+            self.assertNotIn('cls', o)
+            self.assertEqual(o['value'], '\u2013')
+        # a reading this wearable never sends is not one that went missing
+        self.assertEqual(self.snap(last=False, temp='missing')['value'], 'All usual')
+
+    def test_snapshot_gives_advice_only_for_last_night(self):
+        for when in ('picked', 'waiting'):
+            o = self.snap(when=when, rhr='above', hrv='below')
+            self.assertNotIn('chip', o)
+            self.assertTrue(o['say'].endswith('Resting heart rate was up, HRV was down.'), o['say'])
+        self.assertTrue(o['say'].startswith('Last night is not in yet. '))
+
+    def test_fitness(self):
+        f = lambda age, real=42.6, sex='male', birth='1984-05-01': self.say('T.fitness(' + json.dumps(
+            {'sex': sex, 'birth_date': birth, 'vo2max': {'value': 44.2, 'age': age, 'real_age': real, 'text': 'x'}}) + ')')
+        o = f(32.1)
+        self.assertEqual((o['cls'], o['value'], o['chip'], o['say']), ('c-hi', '32', '11 years younger', 'Fitter than most men your age. Keep doing what you do.'))
+        self.assertEqual([(f(a)['cls'], f(a)['chip']) for a in (42.9, 44, 48, 49)],
+                         [('c-hi', 'Your real age'), ('c-md', '1 year older'), ('c-md', '5 years older'), ('c-lo', '6 years older')])
+        o = f(None, real=None, sex=None, birth=None)
+        self.assertEqual((o['value'], o['unit'], o['say']), ('44', 'VO\u2082 max', 'Add your sex and birth date to see how fit that is for your age.'))
+        o = self.say("T.fitness({vo2max: null, resting_hr: {avg7: 53.6, avg30: 52}})")
+        self.assertEqual((o['value'], o['unit']), ('54', 'bpm resting'))
+
+    def test_blood(self):
+        def blood(colours, check=0, reports=()):
+            ms = [{'name': f'M{i}', 'colour': c, 'latest': None if c == 'grey' else {}} for i, c in enumerate(colours)]
+            return self.say('T.blood(' + json.dumps({'markers': ms, 'to_check': [{}] * check, 'reports': [{'state': r} for r in reports]}) + ')')
+        o = blood(['green', 'red', 'yellow', 'yellow', 'grey'])
+        self.assertEqual((o['cls'], o['value'], o['unit'], o['say']), ('c-lo', '3', 'of 4 need a look', 'Ask your doctor about M1. M2 and M3 are borderline.'))
+        o = blood(['green', 'yellow'])
+        self.assertEqual((o['cls'], o['say']), ('c-md', 'Check M1 again at your next test.'))
+        self.assertEqual(blood(['red'] * 5)['say'], 'Ask your doctor about M0, M1 and 3 more.')
+        self.assertEqual((blood(['green'])['value'], blood(['green'])['say']), ('All in range', 'Nothing to do until your next test.'))
+        self.assertEqual(blood(['red'], check=2)['say'], 'Check them, then tap Save. Nothing counts until you do.')
+        self.assertIn('Ask Wizard', blood(['grey'], reports=['needs_reading'])['say'])
+        self.assertIn('Ask any lab', blood(['grey'])['say'])
 
 
 class ViewTest(unittest.TestCase):

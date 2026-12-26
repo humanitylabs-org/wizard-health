@@ -462,7 +462,7 @@ function renderLegend() {
 }
 // A live skin or light/dark change repaints the fills: re-pick each card's text colour once the new sheets apply.
 let inkTimer = null;
-function reink() { clearTimeout(inkTimer); const go = () => { if (hasData() && newest()) for (const m of METRICS) P[m].q('hl-focus').dataset.on = inkFor(P[m].q('hl-focus')); };
+function reink() { clearTimeout(inkTimer); const go = () => { if (hasData() && newest()) for (const m of METRICS) P[m].q('hl-focus').dataset.on = inkFor(P[m].q('hl-focus')); inkTakes(); };
   requestAnimationFrame(go); inkTimer = setTimeout(go, 400); setTimeout(go, 1500); }
 new MutationObserver(reink).observe(document.documentElement, { attributes: true });
 new MutationObserver(reink).observe(document.head, { childList: true });

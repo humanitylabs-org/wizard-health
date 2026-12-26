@@ -83,7 +83,7 @@
     return say.join(' ');
   }
 
-  const H = { MEASURES, measure, snapshot, headline };
+  const H = { MEASURES, measure, snapshot, headline, listed };
   if (typeof module === 'object' && module.exports) module.exports = H; else root.HealthSnapshot = H;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -99,6 +99,11 @@ function renderSnapshot(iso) {
   const old = !sel && S.night && S.night < addDays(today, -1);     // nothing new for days: shown, but never as today's state
   const head = h('h2', 'hl-title'), list = h('ul', 'hl-snap');
   head.append(h('span', 'tname', 'Snapshot'), ' ', h('span', 'tgloss', S.night ? dayName(S.night) : 'no readings yet'));
+  if (tabbed()) {                                      // the takeaway (takeaway.js), then one row per reading (tabs.js)
+    const when = sel ? 'picked' : old ? 'old' : S.night && S.night < today ? 'waiting' : 'today';
+    box.replaceChildren(head, takeCard(HealthTakeaway.snapshot(S, when, S.night && dayName(S.night))), snapRows(S, iso, old));
+    return inkTakes();
+  }
   let text = S.night ? window.HealthSnapshot.headline(S.measures) : 'No overnight readings in the last 30 days.';
   if (old) text = 'No new readings since ' + dayName(S.night) + '. That night: ' + text;
   else if (!sel && S.night && S.night < today) text = 'Nothing from last night yet, so this is ' + dayName(S.night).toLowerCase() + '. ' + text;
@@ -115,12 +120,10 @@ function snapTile(cls, name, value, unit, chip) {
 // Activity against recovery, in the same words and colour as the Activity card
 function balanceTile(iso) {
   const d = rec4(iso) || {}, A = focusOf('activity', d, !!sel), R = focusOf('recovery', d, !!sel);
-  const goal = !tabbed();                              // with tabs the day's goal is said once, on the Activity card
-  const li = snapTile('hl-snap-both ' + (goal ? SCALE.activity.cls(d) : ''), 'Activity vs recovery', A.value, A.of, goal ? A.chip : '');
+  const li = snapTile('hl-snap-both ' + SCALE.activity.cls(d), 'Activity vs recovery', A.value, A.of, A.chip);
   li.querySelector('.hl-snap-val').append(' ', h('small', '', 'vs'), ' ', h('b', '', R.value), ' ', h('small', '', 'recovery'));
   const scored = d.readiness_date && d.readiness_date !== iso && num(recov(d)) ? ', recovery ' + dayName(d.readiness_date) : '';
-  if (goal) li.append(h('small', '', A.say));
-  li.append(h('small', 'hl-snap-date', dayName(iso) + scored));
+  li.append(h('small', '', A.say), h('small', 'hl-snap-date', dayName(iso) + scored));
   return li;
 }
 // A change carries its sign (+0.4, −0.2); a temperature shown as it is (no usual to compare with yet) does not
@@ -128,24 +131,17 @@ function snapNum(r, v) {
   const sign = r.m.signed && !r.absolute;
   return (sign ? (v > 0 ? '+' : v < 0 ? '\u2212' : '') : '') + (sign ? Math.abs(v) : v).toFixed(r.m.digits);
 }
-// With tabs: how far from the owner's usual, then the range. A temperature change already is that distance.
-function snapUsual(r) {
-  const range = snapNum(r, r.lo) + ' to ' + snapNum(r, r.hi);
-  if (!tabbed() || r.m.signed) return 'Usual ' + range;
-  const off = Number((r.value - r.mid).toFixed(r.m.digits)), by = Math.abs(off).toFixed(r.m.digits);
-  return (off ? (off > 0 ? '+' : '\u2212') + by + ' vs' : 'Same as') + ' your usual ' + snapNum(r, r.mid) + ' (' + range + ')';
-}
 function measureTile(r, old) {
   const m = r.m;
   const [word, colour] = SNAP_STATE[r.state], gone = r.state === 'missing';
   const li = snapTile((old ? '' : colour) + (gone ? ' is-missing' : ''), r.absolute ? 'Wrist temperature' : m.name, gone ? DASH : snapNum(r, r.value), gone ? '' : m.unit, word);
   if (gone) {
     const L = r.last;
-    li.append(h('small', '', L ? 'Last: ' + snapNum(L, L.value) + ' ' + m.unit + ', ' + dayName(L.date) + (tabbed() && num(L.mid) ? '. ' + snapUsual(L) : '') : 'Not sent by your wearable in the last 30 days'));
+    li.append(h('small', '', L ? 'Last: ' + snapNum(L, L.value) + ' ' + m.unit + ', ' + dayName(L.date) : 'Not sent by your wearable in the last 30 days'));
     return li;
   }
   if (r.state === 'learning') li.append(h('small', '', r.nights + ' of ' + r.need + ' nights'));
-  else li.append(h('small', '', snapUsual(r)), snapLine(r), h('small', '', SNAP_DIR[r.direction] || 'Too few nights for a direction'));
+  else li.append(h('small', '', 'Usual ' + snapNum(r, r.lo) + ' to ' + snapNum(r, r.hi)), snapLine(r), h('small', '', SNAP_DIR[r.direction] || 'Too few nights for a direction'));
   li.append(h('small', 'hl-snap-date', dayName(r.date) + (r.source && r.source !== (BY[r.date] || {}).source ? ', from ' + srcName(r.source) : '')));
   return li;
 }
