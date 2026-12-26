@@ -357,6 +357,7 @@ function renderFocus() {
   el('date').textContent = dayName(iso);
   el('when').hidden = !sel;
   renderReply(iso);
+  renderWaiting(iso);
   renderSnapshot(iso);
   for (const m of METRICS) focusPanel(P[m], iso);
   for (const b of el('metric').children) b.setAttribute('aria-checked', String(b.dataset.m === METRIC));
@@ -365,15 +366,20 @@ function renderFocus() {
   app.classList.toggle('hl-rec-tab', METRIC === 'recovery');   // narrow windows: Fitness sits under Recovery & sleep
   for (const m of METRICS) P[m].root.classList.toggle('is-on', TAB[METRIC].includes(m));
 }
-function focusPanel(X, iso) {
-  const q = X.q, m = X.m, d = rec4(iso) || {};
-  const F = focusOf(m, d, !!sel), T = title(m);
+function focusPanel(X, day) {
+  // while last night is late, Recovery and Sleep show the last night that is in, grey and named (waiting.js)
+  const q = X.q, m = X.m, older = isOlder(m), iso = cardDay(m, day), d = rec4(iso) || {};
+  const F = focusOf(m, d, !!sel || older), T = title(m);
+  if (older) {
+    F.chip = dayName(iso) + (F.chip ? ' \u00b7 ' + F.chip : '');
+    if (m === 'recovery') { F.say = 'No score from last night yet.'; F.also = ''; }   // an earlier score is no advice for today
+  }
   q('tname').textContent = T.name;
   q('tgloss').textContent = T.gloss;
   q('tsub').textContent = T.sub; q('tsub').hidden = !T.sub || !!felt(d);   // a logged feeling was not measured from the heart
   // The card wears the shown day's square class: same variable, same colour, never drifting.
   const card = q('hl-focus');
-  card.className = 'hl-focus ' + (rec4(iso) ? SCALE[m].cls(d) : '');
+  card.className = 'hl-focus ' + (older ? 'is-older' : rec4(iso) ? SCALE[m].cls(d) : '');
   q('fnum').textContent = F.value;
   q('fof').textContent = F.of || '';
   q('fchip').textContent = F.chip || ''; q('fchip').hidden = !F.chip;
@@ -435,7 +441,7 @@ function buildCells(X) {
 function graphPanel(X, changed) {
   const rebuilt = X.built !== G.start + '/' + G.weeks;
   if (rebuilt) buildCells(X);
-  const S = SCALE[X.m], on = shown();
+  const S = SCALE[X.m], on = cardDay(X.m, shown());
   let tracked = 0;
   for (const b of X.cells.children) {
     const iso = b.dataset.d; if (!iso) continue;
