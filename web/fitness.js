@@ -3,12 +3,18 @@
 // proprietary score. VO2max (30-day median, a real one first, else the heart-rate estimate) with its VO2max age from the
 // FRIEND registry medians, and resting heart rate and HRV (RMSSD) as 7-day averages with a 30-day line. Wide windows:
 // under the three panels; narrow ones: under Recovery & sleep. Uses app.js's helpers (el, h, s, api, say, inkFor).
-let FIT = null;
+let FIT = null, FIT_ASKED = false;
 
 async function loadFitness() {
   try { FIT = await api('api/fitness'); } catch (e) { FIT = null; }
+  FIT_ASKED = true;
+  showFitness();
+}
+function showFitness() {
   const box = el('fitness'), on = !!(FIT && FIT.available && (FIT.vo2max || num(FIT.resting_hr.avg30) || num(FIT.hrv.avg30)));
-  box.hidden = !on;
+  const gone = !on && tabbed() && FIT_ASKED;         // with tabs the Fitness tab is always there, so it says why it is empty
+  box.hidden = !on && !gone;
+  if (gone) box.replaceChildren(h('p', 'hl-note', FIT ? 'No VO2max, resting heart rate or HRV from your wearable yet.' : 'Could not load your fitness. Reload Health to try again.'));
   if (on) renderFitness();
 }
 function useFitness(r) { if (r && r.fitness) { FIT = r.fitness; renderFitness(); if (typeof loadBlood === 'function') loadBlood(); } }

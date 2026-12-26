@@ -2056,7 +2056,8 @@ def status_info():
     out = {'app': APP_ID, 'version': VERSION, 'primary': info['primary'], 'sources': info['sources'],
            'connectors': info['connectors'], 'connected': any(s['connected'] for s in info['sources']),
            'choose_primary': info['choose_primary']}
-    return dict(out, snapshot=True) if switch_on('snapshot') else out      # #39: the page draws its Snapshot
+    # a page feature's switch reaches the page only while it is on: #39 the Snapshot, #43 the five tabs
+    return dict(out, **{s: True for s in ('snapshot', 'tabs') if switch_on(s)})
 
 
 # ---------------- MCP ----------------
@@ -3102,6 +3103,10 @@ SWITCHES = [
      'description': 'The top of Health shows activity vs recovery, resting heart rate, HRV, wrist temperature change and '
                     'breathing rate against your own usual range, each with its direction and date.',
      'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#39']},
+    {'id': 'tabs', 'name': 'Health in five tabs',
+     'description': 'Health opens on Snapshot, with Activity, Recovery & Sleep, Fitness and Blood each in its own tab. '
+                    'Blood shows the results that need a look first; the rest is behind a tap.',
+     'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#43']},
 ]
 _SW_CONTRACT = 'wizard.app-switches/1'
 _SW_ROUTE = _sw_re.compile(r'(?:/[a-z0-9][a-z0-9-]{0,62})?/api/switches/?')
