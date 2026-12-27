@@ -1,5 +1,5 @@
 'use strict';
-// Waiting for last night (#60, switch waiting-night): while last night's readings are not in, Snapshot and Recovery &
+// Waiting for last night (#60): while last night's readings are not in, Snapshot and Recovery &
 // Sleep say so in one banner with the last sync, and every number from an earlier night is grey with its day on it.
 // Which day each part shows, and the words, are pure (tests run them in node); the drawing below uses app.js's helpers.
 (function (root) {
@@ -43,7 +43,7 @@ const dayWord = iso => dayName(iso).replace(/^(Today|Yesterday)$/, x => x.toLowe
 function renderWaiting(iso) {
   const now = new Date(), p = primary(), box = el('waiting');
   // Hand-logged days alone never wait: no wearable is going to send anything
-  WAIT = !ST.waiting_night || sel || !p || p.local ? null : HealthWaiting.state({ by: BY, sum: SUM, day: iso,
+  WAIT = sel || !p || p.local ? null : HealthWaiting.state({ by: BY, sum: SUM, day: iso,
     night: HealthSnapshot.nightOf(BY, iso), today: localIso(now), hour: now.getHours() });
   const shown = { snapshot: ['night'], recovery: ['recovery', 'sleep'] }[METRIC] || [], old = shown.find(isOlder);
   box.hidden = !old || !WAIT.late;
