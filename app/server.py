@@ -1269,10 +1269,10 @@ def _read(view, frm=None, to=None, limit=None, newest_first=True):
         dates = dates[:int(limit)]
     scales = _load_scales(ids)
     out = [_with_scale(merge_day(day, main, {sid: per[sid].get(day) for sid in ids}), scales) for day in dates]
-    return [_with_naps(d) for d in out] if switch_on('naps-in-sleep') else out
+    return [_with_naps(d) for d in out]
 
 
-# ---- naps count toward the day's sleep (#59, switch naps-in-sleep) ----
+# ---- naps count toward the day's sleep (#59, on for everyone) ----
 
 def _nap_hours(n):
     """(hours, whether they are time asleep): asleep time when the source sent it, else time in bed, else start to end."""
@@ -3148,10 +3148,6 @@ SWITCHES = [
      'description': "The Health card in the morning report adds an Activity tile for yesterday (strain vs that day's "
                     "recovery target: did you hit it) and an Activity row in the 7-day strip. Today is never shown.",
      'default': False, 'issues': ['humanitylabs-org/wizard-health#5']},
-    {'id': 'naps-in-sleep', 'name': 'Count naps toward sleep',
-     'description': "The Sleep card shows the night plus the day's naps and judges Enough, A bit short or Short on that total. "
-                    "Heart rate, HRV and temperature stay from the night alone.",
-     'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#59']},
 ]
 _SW_CONTRACT = 'wizard.app-switches/1'
 _SW_ROUTE = _sw_re.compile(r'(?:/[a-z0-9][a-z0-9-]{0,62})?/api/switches/?')
@@ -3284,9 +3280,9 @@ wizard_switches_install(Handler)
 
 # Switches that are gone: their feature is now on for everyone (manual-log, #8 and #9; blood-results, #22; tabs,
 # #43, #45 and wizard-os#1867: Health always opens in the four tabs, each leading with its takeaway card; snapshot,
-# #39: its content now shows only inside that always-on Snapshot tab, so its own switch does nothing), so a
-# stored value is dropped.
-RETIRED_SWITCHES = ('manual-log', 'blood-results', 'tabs', 'snapshot')
+# #39: its content now shows only inside that always-on Snapshot tab, so its own switch does nothing; naps-in-sleep,
+# #59: naps always count toward the day's sleep), so a stored value is dropped.
+RETIRED_SWITCHES = ('manual-log', 'blood-results', 'tabs', 'snapshot', 'naps-in-sleep')
 
 
 def forget_retired_switches():

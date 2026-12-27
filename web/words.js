@@ -136,7 +136,7 @@
     if (asleepMin >= usualMin) return (napped ? 'As much as a normal night' : 'A normal night') + ', but you are still ' + mins(missing) + ' behind from earlier short nights.';
     return mins(missing) + ' short: ' + mins(usualMin - asleepMin) + ' under a normal night, plus ' + mins(catchUp) + ' to catch up from earlier nights.';
   }
-  // The day's sleep: the night plus its naps when the server counted them (#59, switch naps-in-sleep), else the night.
+  // The day's sleep: the night plus its naps when the server counted them (#59), else the night.
   // napSplit says what the total is made of; '' without naps.
   const slept = sl => num((sl || {}).total_h) ? sl.total_h : (sl || {}).asleep_h;
   const napSplit = sl => num((sl || {}).naps_h) ? mins(sl.asleep_h * 60) + ' at night + ' + mins(sl.naps_h * 60) + (sl.naps_counted === 1 ? ' nap' : ' naps') : '';

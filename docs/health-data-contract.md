@@ -180,8 +180,8 @@ Rules:
   provider has its own bands, in which case the provider's band maps onto these three. `readiness.state`:
   `scored`, `pending` (not scored yet), `unscorable`.
 - `sleep` is the main sleep that ended on `date`; `sleep.naps` lists the day's shorter sleeps. A nap whose `asleep_h` is
-  unknown sends `null` there, with its `in_bed_h` or just `start` and `end`: with the owner's `naps-in-sleep` switch on
-  the front end counts asleep time, else time in bed, else start to end. Hours are decimal hours;
+  unknown sends `null` there, with its `in_bed_h` or just `start` and `end`: the front end counts asleep time, else
+  time in bed, else start to end. Hours are decimal hours;
   `asleep_h` excludes awake time. `sleep.score` is the provider's sleep score or performance, 0-100.
   `sleep.need_h` is the sleep the provider says the owner needed that night; the optional `sleep.need_parts`
   splits it into `usual_h` (a normal night), `debt_h` (catch-up for recent short nights), `strain_h` (extra after hard
