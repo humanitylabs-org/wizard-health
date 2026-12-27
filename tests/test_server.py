@@ -1203,6 +1203,7 @@ class TabsTest(unittest.TestCase):
         self.assertRegex(self.swing(days)['on']['rows'][2], r'^0\.\d\u00d7 your normal swing, but high')
 
     def test_snapshot_swing_reaches_the_page_only_while_on(self):
+        sys.path.insert(0, str(ROOT / 'app'))
         import server as S
         self.assertFalse(next(x for x in S.SWITCHES if x['id'] == 'snapshot-swing')['default'])
         old = S.switch_on
