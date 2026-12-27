@@ -1269,10 +1269,10 @@ def _read(view, frm=None, to=None, limit=None, newest_first=True):
         dates = dates[:int(limit)]
     scales = _load_scales(ids)
     out = [_with_scale(merge_day(day, main, {sid: per[sid].get(day) for sid in ids}), scales) for day in dates]
-    return [_with_naps(d) for d in out] if switch_on('naps-in-sleep') else out
+    return [_with_naps(d) for d in out]
 
 
-# ---- naps count toward the day's sleep (#59, switch naps-in-sleep) ----
+# ---- naps count toward the day's sleep (#59, on for everyone) ----
 
 def _nap_hours(n):
     """(hours, whether they are time asleep): asleep time when the source sent it, else time in bed, else start to end."""
@@ -2126,7 +2126,7 @@ TOOLS = [
      'inputSchema': _RANGE, 'annotations': RO},
     {'name': 'health_trends', 'description': 'Averages and a day series over the last 7, 30 or 90 days for readiness, HRV, resting HR, sleep hours, sleep score, load and calories, with the change versus the previous period and the count of high/medium/low readiness days.',
      'inputSchema': {'type': 'object', 'properties': dict({'days': {'type': 'integer', 'enum': [7, 30, 90]}}, **_SRC), 'additionalProperties': False}, 'annotations': RO},
-    {'name': 'health_sleep', 'description': 'Main sleeps by date range, newest first: start/end, hours asleep and in bed, light/deep/REM, score, efficiency, respiratory rate, sleep need, naps. With the owner\'s naps switch on, `asleep_h` stays the night alone and `total_h` is the night plus `naps_h`.',
+    {'name': 'health_sleep', 'description': 'Main sleeps by date range, newest first: start/end, hours asleep and in bed, light/deep/REM, score, efficiency, respiratory rate, sleep need, naps. `asleep_h` stays the night alone and `total_h` is the night plus `naps_h`.',
      'inputSchema': _RANGE, 'annotations': RO},
     {'name': 'health_workouts', 'description': 'Workouts by date range, newest first: sport, start/end, minutes, load on the source scale, average and max HR, calories, distance, minutes per heart-rate zone 0-5.',
      'inputSchema': _RANGE, 'annotations': RO},
@@ -3154,10 +3154,6 @@ SWITCHES = [
      'description': "From 4:00 in the morning until last night's readings arrive, Snapshot and Recovery & Sleep say Health is "
                     "waiting for them, with the last sync, and show the older numbers in grey with their day.",
      'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#60']},
-    {'id': 'naps-in-sleep', 'name': 'Count naps toward sleep',
-     'description': "The Sleep card shows the night plus the day's naps and judges Enough, A bit short or Short on that total. "
-                    "Heart rate, HRV and temperature stay from the night alone.",
-     'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#59']},
 ]
 _SW_CONTRACT = 'wizard.app-switches/1'
 _SW_ROUTE = _sw_re.compile(r'(?:/[a-z0-9][a-z0-9-]{0,62})?/api/switches/?')
@@ -3290,9 +3286,9 @@ wizard_switches_install(Handler)
 
 # Switches that are gone: their feature is now on for everyone (manual-log, #8 and #9; blood-results, #22; tabs,
 # #43, #45 and wizard-os#1867: Health always opens in the four tabs, each leading with its takeaway card; snapshot,
-# #39: its content now shows only inside that always-on Snapshot tab, so its own switch does nothing), so a
-# stored value is dropped.
-RETIRED_SWITCHES = ('manual-log', 'blood-results', 'tabs', 'snapshot')
+# #39: its content now shows only inside that always-on Snapshot tab, so its own switch does nothing; naps-in-sleep,
+# #59: naps always count toward the day's sleep), so a stored value is dropped.
+RETIRED_SWITCHES = ('manual-log', 'blood-results', 'tabs', 'snapshot', 'naps-in-sleep')
 
 
 def forget_retired_switches():

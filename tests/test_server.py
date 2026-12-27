@@ -1822,15 +1822,17 @@ class ManualLogTest(unittest.TestCase):
         self.assertNotIn('manual-log', [x['id'] for x in S.SWITCHES])
         self.assertNotIn('blood-results', [x['id'] for x in S.SWITCHES])
         self.assertNotIn('snapshot', [x['id'] for x in S.SWITCHES])
+        self.assertNotIn('naps-in-sleep', [x['id'] for x in S.SWITCHES])
         d = self.tmp / 'sw-5'; d.mkdir()
         old = os.environ.get('WIZARD_SWITCHES_DIR'); os.environ['WIZARD_SWITCHES_DIR'] = str(d)
         try:
-            (d / 'switches.json').write_text(json.dumps({'manual-log': False, 'blood-results': False, 'snapshot': False, 'report-yesterday-activity': True}))
+            (d / 'switches.json').write_text(json.dumps({'manual-log': False, 'blood-results': False, 'snapshot': False, 'naps-in-sleep': False, 'report-yesterday-activity': True}))
             S.forget_retired_switches()
             self.assertEqual(json.loads((d / 'switches.json').read_text()), {'report-yesterday-activity': True})
             self.assertNotIn('manual-log', [x['id'] for x in S.switches_doc()['switches']])
             self.assertNotIn('blood-results', [x['id'] for x in S.switches_doc()['switches']])
             self.assertNotIn('snapshot', [x['id'] for x in S.switches_doc()['switches']])
+            self.assertNotIn('naps-in-sleep', [x['id'] for x in S.switches_doc()['switches']])
         finally:
             if old is None: os.environ.pop('WIZARD_SWITCHES_DIR', None)
             else: os.environ['WIZARD_SWITCHES_DIR'] = old
@@ -2299,7 +2301,7 @@ class FitnessTest(unittest.TestCase):
 
 
 class NapsTest(unittest.TestCase):
-    """#59: with the switch naps-in-sleep on, naps count toward the day's sleep; off, nothing changes."""
+    """#59: naps count toward the day's sleep, always."""
 
     @classmethod
     def setUpClass(cls):
@@ -2323,20 +2325,7 @@ class NapsTest(unittest.TestCase):
         cls.srv.server_close()
         cls.tmp.cleanup()
 
-    def on(self):
-        old, self.S.switch_on = self.S.switch_on, lambda i: i == 'naps-in-sleep'
-        self.addCleanup(setattr, self.S, 'switch_on', old)
-
-    def test_off_by_default_changes_nothing(self):
-        s = self.S.daily_summary({})
-        self.assertIn('slept 6h 18m (sleep score', s['text'])
-        self.assertEqual((s['sleep_band']['word'], s['sleep_band']['pct_of_need']), ('Short', 66))
-        self.assertNotIn('total_h', s['sleep'])
-        sw = next(x for x in self.S.switches_doc()['switches'] if x['id'] == 'naps-in-sleep')
-        self.assertEqual((sw['on'], sw['reason'], sw['issues']), (False, 'preference', ['humanitylabs-org/wizard-health#59']))
-
-    def test_on_counts_the_nap_everywhere_but_the_night(self):
-        self.on()
+    def test_counts_the_nap_everywhere_but_the_night(self):
         s = self.S.daily_summary({})
         self.assertIn('slept 11h 38m (6h 18m at night + 5h 20m nap, sleep score 85%)', s['text'])
         self.assertEqual((s['sleep_band']['word'], s['sleep']['asleep_h'], s['sleep']['naps_in_bed']), ('Enough', 6.3, True))
