@@ -54,26 +54,47 @@
     const now = nights.slice(0, cut), then = nights.slice(cut);
     return cut >= (strained ? LONG : MIN_NIGHTS) ? sinceStep(m, now) : [...now, ...sinceStep(m, then)];
   }
+  // Every reading before this night (newest first), on the scale of this one. A temperature itself and a change of it only
+  // compare once each is taken from its own middle; with too few nights to know that middle, those are left out.
+  function everyNight(m, r, night, past) {
+    const nights = [], levels = {};
+    for (const iso of Object.keys(past).filter(d => d < night).sort().reverse()) {
+      const x = read(m, past[iso]);
+      if (x) nights.push(Object.assign(x, { i: Math.round((Date.parse(night) - Date.parse(iso)) / DAY) }));
+    }
+    const level = x => {
+      if (!x.absolute) return 0;
+      if (!(x.scale in levels)) { const vs = nights.filter(n => n.scale === x.scale).map(n => n.v); levels[x.scale] = vs.length < MIN_NIGHTS ? null : median(vs); }
+      return levels[x.scale];
+    };
+    const own = level(r);
+    if (own === null) return nights.filter(n => n.scale === r.scale);
+    return nights.filter(n => level(n) !== null).map(n => ({ i: n.i, v: n.scale === r.scale ? n.v : n.v - level(n) + own }));
+  }
   // Every measure read on this night, against the 30 nights before it on the same scale. The newest nights and any night
   // on which something was off are left out, so being ill does not become usual; too few nights without them: all count.
-  function baselines(by, night) {
+  // With `all` (switch usual-all-history, #77: source -> every night of the strap it reads) it is every night before
+  // this one instead, whatever the level or the app that sent it.
+  function baselines(by, night, all) {
     const out = {};
     for (const m of MEASURES) {
       const r = read(m, by[night]);
       if (!r) continue;
-      const before = [], nights = [];
-      for (let i = 1; i <= NIGHTS; i++) {
-        const x = read(m, by[back(night, i)]), v = x && x.scale === r.scale ? x.v : null;
-        before.push(v); if (num(v)) nights.push({ i, v });
+      const nights = all ? everyNight(m, r, night, all[r.source] || {}) : [];
+      if (!all) for (let i = 1; i <= NIGHTS; i++) {
+        const x = read(m, by[back(night, i)]);
+        if (x && x.scale === r.scale) nights.push({ i, v: x.v });
       }
+      const before = Array(NIGHTS).fill(null);
+      for (const n of nights) if (n.i <= NIGHTS) before[n.i - 1] = n.v;
       const older = nights.filter(n => n.i > LATEST), pool = older.length < MIN_NIGHTS ? nights : older;
-      out[m.id] = { m, r, before, count: nights.length, pool, level: sinceStep(m, pool) };
+      out[m.id] = { m, r, before, count: nights.length, pool, level: all ? pool : sinceStep(m, pool) };
     }
     const known = Object.values(out).filter(b => b.count >= MIN_NIGHTS);
     // A step in one reading marks a change in the wearable's data, so its other readings start there too
     const start = {};
     for (const b of known) if (b.level.length < b.pool.length) start[b.r.source] = Math.min(start[b.r.source] || NIGHTS, b.level[b.level.length - 1].i);
-    for (const b of known) {
+    if (!all) for (const b of known) {
       const since = b.level.filter(n => n.i <= (start[b.r.source] || NIGHTS));
       if (since.length >= MIN_NIGHTS) b.level = since;
     }
@@ -95,10 +116,10 @@
   // missing (no reading that night; `last` is the newest one before it, if any). bit: above or below, but by no more
   // than two spreads (a bit off, not off). `value`, `lo` and `hi` are rounded as shown, and judged as shown, so the words never
   // contradict the numbers. swing: how many spreads from his usual; lo2, hi2: where a bit off ends (#72).
-  function measure(m, by, night, usual = baselines(by, night)) {
+  function measure(m, by, night, all, usual = baselines(by, night, all)) {
     const b = usual[m.id];
     if (!b) {
-      for (let i = 1; i <= NIGHTS; i++) if (read(m, by[back(night, i)])) return { m, state: 'missing', last: measure(m, by, back(night, i)) };
+      for (let i = 1; i <= NIGHTS; i++) if (read(m, by[back(night, i)])) return { m, state: 'missing', last: measure(m, by, back(night, i), all) };
       return { m, state: 'missing', last: null };
     }
     const { r, before } = b, k = 10 ** m.digits, round = v => Math.round(v * k) / k || 0;
@@ -133,10 +154,10 @@
     }
     return null;
   }
-  const judge = (by, night) => { const usual = baselines(by, night); return MEASURES.map(m => measure(m, by, night, usual)); };
-  function snapshot(by, day, picked) {
-    const night = nightOf(by, day, picked), measures = night ? judge(by, night) : [];
-    return { night, measures, trend: night ? trend(by, night, measures) : null };
+  const judge = (by, night, all) => { const usual = baselines(by, night, all); return MEASURES.map(m => measure(m, by, night, all, usual)); };
+  function snapshot(by, day, picked, all) {
+    const night = nightOf(by, day, picked), measures = night ? judge(by, night, all) : [];
+    return { night, measures, trend: night ? trend(by, night, measures, all) : null };
   }
 
   // ---------- what one night's rows cannot say (#69): how long it has been off, and which way it is going ----------
@@ -155,10 +176,10 @@
   }
   // nights: nights off in a row up to this one (0 = this one is not off); after: nights off in a row just before it.
   // way: worse, better, same or null (not known) against the night before; better: for how many nights in a row.
-  function trend(by, night, rows) {
+  function trend(by, night, rows, all) {
     const off = isOff(rows), step = moved(rows, 0);
     let run = 0, better = 0;
-    while (run < NIGHTS && isOff(judge(by, back(night, run + 1)))) run++;
+    while (run < NIGHTS && isOff(judge(by, back(night, run + 1), all))) run++;
     for (let d = step; d !== null && d <= -MOVED; d = better < LINE - 1 ? moved(rows, better) : null) better++;
     return { nights: off ? run + 1 : 0, after: off ? 0 : run, better, way: step === null ? null : step >= MOVED ? 'worse' : better ? 'better' : 'same' };
   }
@@ -178,7 +199,7 @@
   }
 
   // The middle of his normal nights before this one, for the other cards; null while still learning or without a reading
-  function usualOf(id, by, night) { const b = baselines(by, night)[id]; return b && num(b.mid) ? b.mid : null; }
+  function usualOf(id, by, night, all) { const b = baselines(by, night, all)[id]; return b && num(b.mid) ? b.mid : null; }
 
   const H = { MEASURES, STRAIN, usualOf, measure, nightOf, snapshot, strained, headline, listed };
   if (typeof module === 'object' && module.exports) module.exports = H; else root.HealthSnapshot = H;
@@ -194,7 +215,7 @@ const SNAP_DIR = { rising: '\u2197 Rising over 7 nights', falling: '\u2198 Falli
 function renderSnapshot(iso) {
   const box = el('snapshot');
   box.hidden = false;                 // always part of the four tabs now (#43, #45), not gated by #39's own switch
-  const S = window.HealthSnapshot.snapshot(BY, iso, !!sel), today = localIso(new Date());
+  const S = window.HealthSnapshot.snapshot(BY, iso, !!sel, EVERY), today = localIso(new Date());
   const old = !sel && S.night && S.night < addDays(today, -1);     // nothing new for days: shown, but never as today's state
   const head = h('h2', 'hl-title'), list = h('ul', 'hl-snap');
   head.append(h('span', 'tname', 'Snapshot'), ' ', h('span', 'tgloss', S.night ? dayName(S.night) : 'no readings yet'));
@@ -203,7 +224,7 @@ function renderSnapshot(iso) {
     const when = sel || late && !old ? 'picked' : old ? 'old' : S.night && S.night < today ? 'waiting' : 'today';
     const T = HealthTakeaway.snapshot(S, when, S.night && dayName(S.night));
     if (late) Object.assign(T, { cls: 'is-older', chip: T.chip || dayName(S.night) });
-    box.replaceChildren(head, takeCard(T), snapRows(S, iso, old || late));
+    box.replaceChildren(head, takeCard(T), snapRows(S, iso, old || late), ...(EVERY ? snapNights(S) : []));
     box.classList.toggle('is-older', late);
     return inkTakes();
   }

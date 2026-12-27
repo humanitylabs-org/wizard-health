@@ -1017,6 +1017,41 @@ class SnapshotTest(unittest.TestCase):
         r = self.night(resting_hr_bpm=[60, 59, 61, 60] * 5 + normal[:11])['rhr']
         self.assertEqual((r['state'], r['mid']), ('usual', 60))
 
+    def every(self, look, nights=200, noop=14, whoop=52):
+        """#77: NOOP nights (temperature change) after WHOOP nights (the temperature) of one strap; the page's `look` at them."""
+        days = {}
+        for i in range(nights):
+            d = (END - dt.timedelta(days=i)).isoformat()
+            days[d] = {'date': d, 'source': 'noop', 'hrv_ms': 60 + i % 5, 'respiratory_rate': 15.0}
+            days[d].update({'resting_hr_bpm': 45 + i % 3, 'skin_temp_delta_c': (i % 3 - 1) / 10} if i < noop else
+                           {'resting_hr_bpm': whoop + i % 3, 'skin_temp_c': 33.6 + (i % 3 - 1) / 10,
+                            'origins': {k: 'whoop' for k in ('resting_hr_bpm', 'hrv_ms', 'respiratory_rate', 'skin_temp_c')}})
+        code = ('const H = require(' + json.dumps(str(ROOT / 'web' / 'snapshot.js')) + '), days = ' + json.dumps(days) + ', day = ' + json.dumps(END.isoformat())
+                + ', every = { noop: days, whoop: days }; console.log(JSON.stringify(' + look + '))')
+        return json.loads(subprocess.run(['node', '-e', code], capture_output=True, text=True, check=True).stdout)
+
+    def test_all_history_is_one_usual_across_both_apps(self):
+        at = lambda all_, **k: {r['m']['id']: r for r in self.every('H.snapshot(days, day, false, ' + all_ + ').measures', **k)}
+        now, every = at('undefined', whoop=45), at('every', whoop=45)
+        self.assertEqual({k: r['used'] for k, r in now.items()}, dict.fromkeys(('rhr', 'hrv', 'temp', 'breath'), 11))     # as before: NOOP's own
+        self.assertEqual({k: r['used'] for k, r in every.items()}, dict.fromkeys(('rhr', 'hrv', 'temp', 'breath'), 197))  # all but the latest 2
+        self.assertEqual((every['temp']['mid'], every['temp']['lo'], every['temp']['hi']), (0, -0.2, 0.2))    # 33.6 is WHOOP's own middle
+        # a slightly different level still counts, and nothing is left out for being old
+        r = at('every', noop=60, whoop=48)['rhr']
+        self.assertEqual((r['mid'], r['used'], r['since']), (48, 197, None))
+        self.assertEqual(self.every("H.usualOf('rhr', days, day, every)", noop=60, whoop=48), 48)                        # the Recovery card agrees
+
+    def test_all_history_keeps_its_rules(self):
+        # an ill night long ago is left out for every reading
+        r = self.every("(days['2026-06-01'].resting_hr_bpm = 70, H.snapshot(days, day, false, every).measures.map(r => r.used))", whoop=45)
+        self.assertEqual(r, [196] * 4)
+        # too few temperatures to know WHOOP's middle: they are left out, never compared as 33.6 against 0.1
+        temp = "H.snapshot(days, day, false, every).measures[2]"
+        self.assertEqual(self.every(temp, nights=20)['used'], 11)
+        self.assertEqual(self.every(temp, nights=30, noop=0)['mid'], 0)
+        # a source without its own nights is still learning
+        self.assertEqual(self.every("H.snapshot(days, day, false, {}).measures[0]")['state'], 'learning')
+
     def test_other_cards_use_the_same_usual(self):
         days = self.days(31)
         for i, v in enumerate([60, 52, 49] + self.NEW + self.OLD):
@@ -1103,7 +1138,7 @@ class TabsTest(unittest.TestCase):
     const profileForm = () => h('form'), fillRows = (dl, rows) => { dl.rows = rows; }, join = xs => xs.join(', '), s = () => h('svg');
     const words = n => (typeof n === 'string' ? [n] : [...(n.text ? [n.text] : []), ...n.kids.flatMap(words)]).map(t => t.trim()).filter(Boolean);
     const all = (n, tag) => typeof n === 'string' ? [] : [...(n.tag === tag ? [n] : []), ...n.kids.flatMap(k => all(k, tag))];
-    let sheet = null, sel = null, BY = {}, FIT = null, B = null, ST = null; const hasData = () => true, srcName = String, closeSheet = () => {}, inkFor = () => '';
+    let sheet = null, sel = null, BY = {}, FIT = null, B = null, ST = null, EVERY = null; const hasData = () => true, srcName = String, closeSheet = () => {}, inkFor = () => '';
     const openSheet = (t, n) => { sheet = [t, n]; };
     const takeCard = t => h('section', 'take', t), HealthTakeaway = { fitness: () => 'fit words', blood: () => 'blood words' };
     """
@@ -1197,6 +1232,20 @@ class TabsTest(unittest.TestCase):
             days[d]['skin_temp_delta_c'] = (-0.8, 0.0, 0.8)[i % 3]
         days[END.isoformat()]['skin_temp_delta_c'] = 0.5
         self.assertRegex(self.swing(days)['rows'][2], r'^0\.\d\u00d7 your normal swing, but high')
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_snapshot_says_how_many_nights_the_usual_comes_from(self):
+        look = """
+        const days = %s, S = f => module.exports.snapshot(days, DAY, false, f), DAY = '2026-10-20';
+        const at = every => { EVERY = every; const s = S(every || undefined); all(snapRow(s.measures[0], false), 'button')[0].onclick(); return [snapNights(s).map(words), words(sheet[1][0])[0]]; };
+        console.log(JSON.stringify([at({ w: days }), at(null)[1]]));
+        """
+        days = SnapshotTest().days(60)
+        days['2026-09-01']['hrv_ms'] = None
+        (foot, sheet), off = self.run_js(look % json.dumps(days))
+        self.assertEqual(foot, [['Your usual is based on 56 to 57 normal nights.']])
+        self.assertIn('based on 57 normal nights', sheet)
+        self.assertIn('normal nights in the 30 before with the same wearable', off)
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_fitness_rows_say_unit_kind_and_window_and_what_is_missing(self):
@@ -2209,6 +2258,51 @@ class BloodTest(unittest.TestCase):
         self.assertNotIn('data-m="blood"', html)                     # the Blood tab exists only while the switch is on
         self.assertIn("api('api/blood')", js)
         self.assertNotRegex((ROOT / 'web/styles.css').read_text(), r'#[0-9a-fA-F]{3,6}\b|rgb\(')
+
+
+class EveryNightTest(unittest.TestCase):
+    """#77: /api/nights joins the nights of one strap, one record per date, and exists only while the switch is on."""
+
+    def test_nights_per_strap(self):
+        cons = [Connector('wizard-noop', 'NOOP', 'noop', 'Strain', 21, 10), Connector('wizard-whoop', 'WHOOP', 'whoop', 'Strain', 21, 450),
+                Connector('wizard-oura', 'Oura', 'oura', 'Activity', 100, 20)]
+        newest = END.isoformat()
+        for c, v in zip(cons, (45, 55, 65)):
+            for d in c.days:
+                c.days[d][0].update(resting_hr_bpm=v)
+        cons[0].days[newest][0].update(hrv_ms=None)
+        cons[1].days[newest][0].update(hrv_ms=77.0)
+        srvs = [serve(c.handler()) for c in cons]
+        sys.path.insert(0, str(ROOT / 'app'))
+        import server
+        S = importlib.reload(server)
+        known, S.DATA = S.KNOWN, Path(tempfile.mkdtemp())
+        S.GRANTS_FILE, S.ENV_SOURCES = '/nonexistent', [[c.sid, f'http://127.0.0.1:{v.server_address[1]}'] for c, v in zip(cons, srvs)]
+        S.KNOWN = [dict(k, base='http://127.0.0.1:9') for k in known]
+        app = serve(S.Handler)
+        S.TRUSTED_HOSTS.add(f'127.0.0.1:{app.server_address[1]}')
+        url = f'http://127.0.0.1:{app.server_address[1]}/api/nights'
+        try:
+            S.pull_all(force=True)
+            S._setting('primary', 'wizard-noop')
+            self.assertNotIn('usual_all_history', S.status_info())
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(url)
+            self.assertEqual(e.exception.code, 404)
+            S.switch_on = lambda sid: sid == 'usual-all-history'
+            self.assertTrue(S.status_info()['usual_all_history'])
+            strap, oura = json.loads(urllib.request.urlopen(url).read())['straps']
+            self.assertEqual((strap['sources'], oura['sources']), (['wizard-noop', 'wizard-whoop'], ['wizard-oura']))
+            nights = {n['date']: n for n in strap['nights']}
+            self.assertEqual((len(strap['nights']), len(nights)), (450, 450))          # past the page's 400 days, each date once
+            self.assertEqual([n['resting_hr_bpm'] for n in strap['nights']], [55] * 440 + [45] * 10)
+            self.assertEqual((nights[newest]['hrv_ms'], nights[newest]['origins']['hrv_ms']), (77.0, 'wizard-whoop'))
+            self.assertNotIn('load', nights[newest])
+        finally:
+            S.KNOWN = known
+            for v in srvs + [app]:
+                v.shutdown()
+            importlib.reload(server)
 
 
 class FitnessTest(unittest.TestCase):

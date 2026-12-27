@@ -107,6 +107,20 @@
         "description": "Each day also carries recovery_colour, sleep_band and activity_match (as in /api/summary)."
       }
     },
+    "/api/nights": {
+      "get": {
+        "summary": "Every overnight reading Health holds, for the owner's usual (#77)",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "The switch usual-all-history is off"
+          }
+        },
+        "description": "`straps`: one entry per strap with its `sources` (WHOOP and NOOP read the same one) and `nights`, one record per date."
+      }
+    },
     "/api/trends": {
       "get": {
         "summary": "Averages, change vs previous period and day series over 7, 30 or 90 days",

@@ -1640,6 +1640,38 @@ def days_list(args):
             'days': [_with_meta(d, names) for d in mark_incomplete(_read(view, frm, to, _limit(args, 100, 400)), info)]}
 
 
+# ---- every night for the owner's usual (#77, switch usual-all-history) ----
+# WHOOP's own app and NOOP read the same strap, so their nights are one history; any other wearable is its own.
+WHOOP_STRAP = {'whoop', 'noop'}
+NIGHT_KEYS = ('resting_hr_bpm', 'hrv_ms', 'skin_temp_delta_c', 'skin_temp_c', 'respiratory_rate')
+
+
+def _night(d):
+    """Only the overnight readings of a merged day, and which source sent each that is not the main one's."""
+    out = {k: d[k] for k in NIGHT_KEYS if _num(d.get(k))}
+    breath = (d.get('sleep') or {}).get('respiratory_rate')
+    if 'respiratory_rate' not in out and _num(breath):
+        out['sleep'] = {'respiratory_rate': breath}
+    if not out:
+        return None
+    origins = {k: s for k, s in d['origins'].items() if k in out and s != d['source']}
+    return dict(out, date=d['date'], source=d['source'], **({'origins': origins} if origins else {}))
+
+
+def every_night():
+    """Every night Health holds with an overnight reading, per strap, one record per night, oldest first."""
+    live, straps = _live(), {}
+    for sid in _view({})[1]:
+        same = {str((live.get(sid) or {}).get('provider') or '').lower(), sid.removeprefix('wizard-')} & WHOOP_STRAP
+        straps.setdefault('whoop strap' if same else sid, []).append(sid)
+    out = []
+    for ids in straps.values():
+        per = {sid: {d['date']: d for d in _days(sid)} for sid in ids}
+        nights = (_night(merge_day(day, ids[0], {sid: per[sid].get(day) for sid in ids})) for day in sorted(set().union(*per.values())))
+        out.append({'sources': ids, 'nights': [n for n in nights if n]})
+    return {'straps': out}
+
+
 # ---- Morning report section (format wizard.report-section/1, see docs/report-section.md) ----
 # A morning report asks GET /api/report?date=<report day>&tz=<owner's zone> and gets one section: the Recovery and
 # Sleep card for the newest scored night on or before that day, plus a Monday "Last 7 nights" look. `final` is true
@@ -2107,6 +2139,8 @@ def status_info():
     # a page feature's switch reaches the page only while it is on; #39's own Snapshot, #43/#45's four tabs, #60's
     # waiting-for-last-night banner and #72's swing bar are on for everyone now, so the page no longer needs to be
     # told about any of them.
+    if switch_on('usual-all-history'):
+        out['usual_all_history'] = True
     return out
 
 
@@ -3018,6 +3052,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, daily_summary(query))
             if path == '/api/days':
                 return self.send(200, days_list(query))
+            if path == '/api/nights' and switch_on('usual-all-history'):
+                return self.send(200, every_night())
             if path == '/api/report':
                 return self.send(200, report_section(query))
             if path == '/api/wake':
@@ -3149,6 +3185,10 @@ SWITCHES = [
      'description': "The Health card in the morning report adds an Activity tile for yesterday (strain vs that day's "
                     "recovery target: did you hit it) and an Activity row in the 7-day strip. Today is never shown.",
      'default': False, 'issues': ['humanitylabs-org/wizard-health#5']},
+    {'id': 'usual-all-history', 'name': 'Work out your usual from all your history',
+     'description': "Snapshot's usual and normal swing come from every night Health has from the same strap (WHOOP and NOOP "
+                    "count as one), not only the last 30, and it says how many nights that is.",
+     'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#77']},
 ]
 _SW_CONTRACT = 'wizard.app-switches/1'
 _SW_ROUTE = _sw_re.compile(r'(?:/[a-z0-9][a-z0-9-]{0,62})?/api/switches/?')
