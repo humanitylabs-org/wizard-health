@@ -1363,6 +1363,49 @@ class TakeawayTest(unittest.TestCase):
         # a night without readings is never counted or compared with
         self.assertEqual(self.trend([3, None, 3]), (1, 0, None, 0))
 
+    def card(self, newest, when='today'):
+        """The trend and the card of the newest night. `newest`: (rhr, hrv, temp, breath) per night, newest first, over 40 usual
+        nights (resting HR 42 to 48, temperature -0.6 to +0.4, breathing 13.2 to 14.2); None leaves a reading out."""
+        z, days = (-1.4, .2, 1.1, -.6, 0, 1.3, -1.0, .6, -.2), {}
+        for i in range(45):
+            d = (END - dt.timedelta(days=i)).isoformat()
+            v = newest[i] if i < len(newest) else (45 + 3 * z[i % 9], 55 + 6 * z[(i + 2) % 9], -.1 + .5 * z[(i + 4) % 9], 13.7 + .5 * z[(i + 7) % 9])
+            days[d] = dict(zip(('resting_hr_bpm', 'hrv_ms', 'skin_temp_delta_c', 'respiratory_rate'), v), date=d, source='w', sleep={'asleep_h': 7})
+        S = 'require(' + json.dumps(str(ROOT / 'web' / 'snapshot.js')) + ').snapshot(' + json.dumps(days) + ',' + json.dumps(END.isoformat()) + ')'
+        return self.say('(S => [S.trend, T.snapshot(S, ' + json.dumps(when) + ", 'Tue')])(" + S + ')')
+
+    CALM, D25, D26, D27 = (45, 55, -.1, 13.7), (51, 53, -.93, 12.6), (60, 43.6, .9, 14.6), (58, 45.7, 2.05, 16.6)
+
+    def test_nights_off_are_counted_as_the_rows_judge_them(self):
+        # #83: temperature and breathing below usual are off too, so the count starts there
+        t, o = self.card([self.D27, self.D26, self.D25])
+        self.assertEqual((t['nights'], t['way']), (3, 'mixed'))
+        self.assertEqual((o['chip'], o['say']), ('Rest, skip training', 'Fighting something, 3rd night off: heart steadier, temperature and breathing higher.'))
+        self.assertEqual(self.card([self.D25])[0]['nights'], 1)
+        # one reading a bit off is noise, and a calm heart is a good night, however far from usual
+        self.assertEqual(self.card([self.D27, (45, 55, -.8, 13.7)])[0]['nights'], 1)
+        self.assertEqual(self.card([self.D27, (36, 80, -.1, 13.7)])[0]['nights'], 1)
+        self.assertEqual(self.card([(45, 55, -1.5, 12.3), self.D26])[1]['say'], '2nd night off, but nothing that points to stress or illness.')
+
+    def test_worse_or_better_only_when_most_readings_agree(self):
+        way = lambda *n: (lambda t: (t['way'], t['better']))(self.card(list(n))[0])
+        self.assertEqual(way((60, 40, 1.5, 15.5), (55, 47, .8, 14.7)), ('worse', 0))
+        self.assertEqual(way((55, 47, .8, 14.7), (60, 40, 1.5, 15.5), (65, 33, 2.2, 16.3)), ('better', 2))
+        self.assertEqual(way((60, 40, 1.5, 15.5), (60, 40, 1.5, 15.5)), ('same', 0))
+        # two far worse and two the same is not most of them, nor is one that jumped (the average would say worse)
+        self.assertEqual(way((60, 40, 3, 18), (60, 40, 1.5, 15.5)), ('mixed', 0))
+        self.assertEqual(self.card([(56, 46, 4, 15), (60, 40, 1.5, 16)])[0]['way'], 'better')
+        # a reading within usual on both nights did not move
+        self.assertEqual(self.card([(60, 60, -.1, 13.7), (60, 50, -.1, 13.7)])[0]['moves'], [])
+
+    def test_a_mixed_night_says_what_moved(self):
+        say = lambda moves, when='today', **kw: self.snap(when=when, trend={'nights': 3, 'way': 'mixed', 'moves': [dict(zip(('id', 'way', 'up'), m)) for m in moves]}, **(kw or self.ILL))['say']
+        self.assertEqual(say([('rhr', 'worse', True), ('hrv', 'better', True), ('temp', 'better', False), ('breath', 'worse', True)]),
+                         'Fighting something, 3rd night off: heart rate, HRV and breathing higher, temperature closer to usual.')
+        self.assertEqual(say([('hrv', 'worse', False), ('temp', 'better', False)], 'picked'), 'Fighting something, 3rd night off: heart less steady, temperature closer to usual.')
+        # the one reading that stands out is not named twice
+        self.assertEqual(say([('hrv', 'worse', False)], hrv='below'), 'Only your HRV is down: 3rd night off, further from usual than yesterday.')
+
     def test_snapshot_never_shows_missing_as_normal(self):
         o = self.snap(temp='missing')
         self.assertNotIn('cls', o)
