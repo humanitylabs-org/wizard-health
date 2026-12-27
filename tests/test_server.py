@@ -1108,8 +1108,8 @@ class TabsTest(unittest.TestCase):
     const takeCard = t => h('section', 'take', t), HealthTakeaway = { fitness: () => 'fit words', blood: () => 'blood words' };
     """
 
-    def run_js(self, look):
-        code = self.PAGE + ''.join((ROOT / 'web' / f).read_text().replace("'use strict';", '', 1) for f in ('snapshot.js', 'tabs.js')) + look
+    def run_js(self, look, page=None):
+        code = (page or self.PAGE) + ''.join((ROOT / 'web' / f).read_text().replace("'use strict';", '', 1) for f in ('snapshot.js', 'tabs.js')) + look
         return json.loads(subprocess.run(['node', '-e', code], capture_output=True, text=True, check=True).stdout)
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
@@ -1156,6 +1156,62 @@ class TabsTest(unittest.TestCase):
         self.assertEqual(out['line'], 0)
         self.assertIn('Your usual is 49 to 53 bpm, from 28 normal nights in the 30 before', out['taps'][0][0])
         self.assertIn('Your usual is 14.5 to 15.5 per min', out['taps'][3][0])
+
+    SWING = """
+        const rec4 = () => ({}), recov = () => null, focusOf = () => ({ value: '', say: '' });
+        s = (tag, attrs) => { const n = h(tag, attrs.class); n.at = attrs; return n; };
+        const look = () => { const rows = all(snapRows(module.exports.snapshot(DAYS, DAY, false), DAY, false), 'li').slice(0, 4);
+          all(rows[0], 'button')[0].onclick();
+          return { rows: rows.map(r => words(r)[1]), bars: rows.map(r => { const b = all(r, 'svg').find(x => (x.cls || '').startsWith('hl-swing')); return b && b.kids.map(k => [k.cls || k.tag, k.at.cx || k.at.x, k.at.width]); }), tap: sheet[1].flatMap(words) }; };
+        const off = look(); ST = { snapshot_swing: true }; console.log(JSON.stringify({ off, on: look() }));
+        """
+
+    def swing(self, days):
+        code = 'const DAYS = ' + json.dumps(days) + ', DAY = ' + json.dumps(END.isoformat()) + ';' + self.SWING
+        return self.run_js(code, page=self.PAGE.replace(", s = () => h('svg');", "; let s = () => h('svg');"))
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_snapshot_swing_says_how_much_a_reading_matters(self):
+        """#72, switch snapshot-swing: the distance in the owner's own swings, on a bar with one scale for every row."""
+        day = ' \u00b7 ' + END.isoformat()
+        out = self.swing(SnapshotTest().days(resting_hr_bpm=59, hrv_ms=22, respiratory_rate=None))
+        self.assertEqual(out['off']['rows'][0], '+8 vs your usual 51' + day)
+        self.assertEqual(out['off']['bars'], [None] * 4)
+        self.assertNotIn('normal swing', ' '.join(out['off']['tap']))
+        rows, bars = out['on']['rows'], out['on']['bars']
+        self.assertEqual(rows[:3], ['4\u00d7 your normal swing' + day, '10\u00d7 your normal swing' + day, 'Within your normal swing' + day])
+        self.assertEqual(rows[3], out['off']['rows'][3])                          # no reading: as before, and no bar
+        self.assertIsNone(bars[3])
+        # 51 +/- 2 is normal, +/- 4 a bit off; the bar runs to eight swings each side
+        self.assertEqual(bars[0], [['is-line', 0, '100%'], ['is-bit', '37.5%', '25.0%'], ['is-usual', '43.8%', '12.5%'], ['circle', '75.0%', None]])
+        self.assertEqual(bars[1][3], ['svg', '0.0%', None])                       # past the end: an arrow there
+        self.assertIn('+8 vs your usual 51. Your normal swing from night to night is about 2.0 bpm.', out['on']['tap'][1])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_snapshot_swing_draws_no_bar_before_it_knows_the_spread(self):
+        on = self.swing(SnapshotTest().days(4))['on']
+        self.assertEqual(on['rows'][0], 'Too few nights yet (3 of 7) \u00b7 ' + END.isoformat())
+        self.assertEqual(on['bars'], [None] * 4)
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_snapshot_swing_never_calls_a_capped_rise_normal(self):
+        """A temperature rise of 0.5 is never usual, also when his nights vary more than that."""
+        days = SnapshotTest().days()
+        for i, d in enumerate(sorted(days)):
+            days[d]['skin_temp_delta_c'] = (-0.8, 0.0, 0.8)[i % 3]
+        days[END.isoformat()]['skin_temp_delta_c'] = 0.5
+        self.assertRegex(self.swing(days)['on']['rows'][2], r'^0\.\d\u00d7 your normal swing, but high')
+
+    def test_snapshot_swing_reaches_the_page_only_while_on(self):
+        import server as S
+        self.assertFalse(next(x for x in S.SWITCHES if x['id'] == 'snapshot-swing')['default'])
+        old = S.switch_on
+        try:
+            for on in (False, True):
+                S.switch_on = lambda i: on and i == 'snapshot-swing'
+                self.assertEqual(S.status_info().get('snapshot_swing'), True if on else None)
+        finally:
+            S.switch_on = old
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_fitness_rows_say_unit_kind_and_window_and_what_is_missing(self):

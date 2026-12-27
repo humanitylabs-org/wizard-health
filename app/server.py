@@ -2106,6 +2106,8 @@ def status_info():
            'choose_primary': info['choose_primary']}
     # a page feature's switch reaches the page only while it is on; #39's own Snapshot, #43/#45's four tabs and #60's
     # waiting-for-last-night banner are on for everyone now, so the page no longer needs to be told about any of them.
+    if switch_on('snapshot-swing'):
+        out['snapshot_swing'] = True
     return out
 
 
@@ -3148,6 +3150,10 @@ SWITCHES = [
      'description': "The Health card in the morning report adds an Activity tile for yesterday (strain vs that day's "
                     "recovery target: did you hit it) and an Activity row in the 7-day strip. Today is never shown.",
      'default': False, 'issues': ['humanitylabs-org/wizard-health#5']},
+    {'id': 'snapshot-swing', 'name': 'Show how much each Snapshot reading matters',
+     'description': "Each Snapshot reading gets a thin bar with your normal range, a wider a-bit-off range and a dot for the "
+                    "night, and says how far off it is in your own normal swings (\"4\u00d7 your normal swing\") instead of +13.",
+     'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#72']},
 ]
 _SW_CONTRACT = 'wizard.app-switches/1'
 _SW_ROUTE = _sw_re.compile(r'(?:/[a-z0-9][a-z0-9-]{0,62})?/api/switches/?')
