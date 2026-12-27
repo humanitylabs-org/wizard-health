@@ -357,7 +357,7 @@ function renderFocus() {
   el('date').textContent = dayName(iso);
   el('when').hidden = !sel;
   renderReply(iso);
-  renderWaiting(iso);
+  renderWaiting(iso);                                 // first: it sets WAIT, which the cards and graphs below read
   renderSnapshot(iso);
   for (const m of METRICS) focusPanel(P[m], iso);
   for (const b of el('metric').children) b.setAttribute('aria-checked', String(b.dataset.m === METRIC));
@@ -372,7 +372,7 @@ function focusPanel(X, day) {
   const F = focusOf(m, d, !!sel || older), T = title(m);
   if (older) {
     F.chip = dayName(iso) + (F.chip ? ' \u00b7 ' + F.chip : '');
-    if (m === 'recovery') { F.say = 'No score from last night yet.'; F.also = ''; }   // an earlier score is no advice for today
+    if (m === 'recovery') { F.say = 'No score from last night' + (WAIT.late ? ' yet.' : '.'); F.also = ''; }   // an earlier score is no advice for today
   }
   q('tname').textContent = T.name;
   q('tgloss').textContent = T.gloss;
