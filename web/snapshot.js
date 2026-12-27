@@ -10,7 +10,7 @@
   const LATEST = 2, SIDE = 4, LONG = 14, CUT = 1.14;
   // Usual is about one spread (a standard deviation) around the middle of his normal nights, off is beyond two.
   // floor: the smallest spread, so a very steady person is not flagged for ordinary night-to-night noise.
-  // step: how far the values must jump to a new level before the nights at the old level stop counting.
+  // step: how far one app's values must jump before they count as a new level.
   // cap: this far above usual is never shown as usual, however much the nights vary (#56).
   // strain: the side of usual a strained body moves to.
   const MEASURES = [
@@ -39,29 +39,71 @@
   // ---------- his usual: the middle and the spread of his normal nights (#56) ----------
   const gaps = (xs, mid) => xs.map(v => Math.abs(v - mid));
   const robust = (m, xs) => { const mid = median(xs); return { mid, sd: Math.max(m.floor, 1.4826 * median(gaps(xs, mid))) }; };
-  // The nights (newest first) that still count: where the values step to another level (a new app version, a new
-  // sensor), those before the step are left out. A new level counts after MIN_NIGHTS; one towards strain can also be a
+  // The newest level in one app's nights (newest first): those since the values stepped to it (a new app version, a new
+  // sensor), or all of them when they never did. A new level counts after MIN_NIGHTS; one towards strain can also be a
   // long illness, so it has to last LONG nights before it is his new usual.
   function sinceStep(m, nights) {
-    const vs = nights.map(n => n.v);
+    const vs = nights.map(n => n.v), now = [], then = [...vs].sort((a, b) => a - b);       // both kept sorted
+    const place = (xs, v) => { let lo = 0, hi = xs.length; while (lo < hi) { const k = (lo + hi) >> 1; if (xs[k] < v) lo = k + 1; else hi = k; } return lo; };
+    const middle = xs => (xs[(xs.length - 1) >> 1] + xs[xs.length >> 1]) / 2;
     let cut = 0, best = Infinity, strained = false;
-    for (let k = SIDE; k <= vs.length - SIDE; k++) {
-      const now = vs.slice(0, k), then = vs.slice(k), a = median(now), b = median(then), rest = [...gaps(now, a), ...gaps(then, b)];
-      if (Math.abs(a - b) < Math.max(m.step, 2 * 1.4826 * median(rest)) || sum(rest) >= best) continue;
-      best = sum(rest); cut = k; strained = (a > b ? 'above' : 'below') === m.strain;
+    for (let k = 1; k <= vs.length - SIDE; k++) {
+      const v = vs[k - 1];
+      then.splice(place(then, v), 1); now.splice(place(now, v), 0, v);
+      const a = middle(now), b = middle(then);
+      if (k < SIDE || Math.abs(a - b) < m.step) continue;
+      const rest = [...gaps(now, a), ...gaps(then, b)], total = sum(rest);
+      if (total >= best || Math.abs(a - b) < 2 * 1.4826 * median(rest)) continue;
+      best = total; cut = k; strained = (a > b ? 'above' : 'below') === m.strain;
     }
     if (!cut) return nights;
-    const now = nights.slice(0, cut), then = nights.slice(cut);
-    return cut >= (strained ? LONG : MIN_NIGHTS) ? sinceStep(m, now) : [...now, ...sinceStep(m, then)];
+    const newer = nights.slice(0, cut), older = nights.slice(cut);
+    return cut >= (strained ? LONG : MIN_NIGHTS) ? sinceStep(m, newer) : [...newer, ...sinceStep(m, older)];
   }
-  // Every reading before this night (newest first), on the scale of this one. A temperature itself and a change of it only
-  // compare once each is taken from its own middle; with too few nights to know that middle, those are left out.
-  function everyNight(m, r, night, past) {
-    const nights = [], levels = {};
+  // Every reading of one measure before this night, newest first
+  function everyNight(m, night, past) {
+    const nights = [];
     for (const iso of Object.keys(past).filter(d => d < night).sort().reverse()) {
       const x = read(m, past[iso]);
       if (x) nights.push(Object.assign(x, { i: Math.round((Date.parse(night) - Date.parse(iso)) / DAY) }));
     }
+    return nights;
+  }
+  const settled = nights => { const older = nights.filter(n => n.i > LATEST); return older.length < MIN_NIGHTS ? nights : older; };
+  // The middle and the spread of the normal ones among these nights; null when there are too few to know
+  function levelOf(m, nights) {
+    if (nights.length < MIN_NIGHTS) return null;
+    const vs = settled(nights).map(n => n.v), { mid, sd } = robust(m, vs);
+    return { mid: median(vs.filter(v => Math.abs(v - mid) <= 2 * sd)), sd };
+  }
+  // The nights on the scale of this one's reading (#77, #80). Two apps work the same strap's readings out differently, and
+  // one app can change how it does; `since` is how many nights back this app's own level starts, if it stepped. Nights at
+  // another level move by the gap between the two middles when it is more than the usual night-to-night spread, else a
+  // normal night would look off. With too few nights to know a level, those are left out.
+  // shifts: what moved and by how much, for the note: { source, by, before } (before: nights back, for the same app's own).
+  function lineUp(m, r, nights, since) {
+    if (nights.filter(n => n.scale === r.scale && n.i <= since).length < MIN_NIGHTS) since = Infinity;
+    // A change of temperature has no level to move, so those this app worked out the old way are left out (#56)
+    if (m.signed) return { nights: lineUpChange(r, nights.filter(n => n.scale !== r.scale || n.i <= since)), shifts: [] };
+    const groups = new Map([[r.scale, []]]), shifts = [];
+    for (const n of nights) {
+      const key = n.scale === r.scale && n.i > since ? n.scale + ' before' : n.scale;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(n);
+    }
+    const [own, ...others] = groups.values(), to = levelOf(m, own), out = [...own];
+    if (to) for (const g of others) {
+      const at = levelOf(m, g);
+      if (!at) continue;
+      const by = Math.abs(at.mid - to.mid) > Math.max(at.sd, to.sd) ? to.mid - at.mid : 0;
+      if (by) shifts.push({ source: g[0].source, by, before: g[0].scale === r.scale ? since : null });
+      out.push(...g.map(n => ({ i: n.i, v: n.v + by })));
+    }
+    return { nights: out.sort((a, b) => a.i - b.i), shifts };
+  }
+  // A temperature itself and a change of it only compare once each is taken from its own middle
+  function lineUpChange(r, nights) {
+    const levels = {};
     const level = x => {
       if (!x.absolute) return 0;
       if (!(x.scale in levels)) { const vs = nights.filter(n => n.scale === x.scale).map(n => n.v); levels[x.scale] = vs.length < MIN_NIGHTS ? null : median(vs); }
@@ -71,33 +113,27 @@
     if (own === null) return nights.filter(n => n.scale === r.scale);
     return nights.filter(n => level(n) !== null).map(n => ({ i: n.i, v: n.scale === r.scale ? n.v : n.v - level(n) + own }));
   }
-  // Every measure read on this night, against the 30 nights before it on the same scale. The newest nights and any night
-  // on which something was off are left out, so being ill does not become usual; too few nights without them: all count.
-  // With `all` (switch usual-all-history, #77: source -> every night of the strap it reads) it is every night before
-  // this one instead, whatever the level or the app that sent it.
+  // Every measure read on this night, against every night before it from the same strap, on this one's scale. The newest
+  // nights and any night on which something was off are left out, so being ill does not become usual; too few nights
+  // without them: all count. all: source -> every night of the strap it reads; without it `by` is all there is.
   function baselines(by, night, all) {
-    const out = {};
+    const out = {}, start = {};
     for (const m of MEASURES) {
       const r = read(m, by[night]);
-      if (!r) continue;
-      const nights = all ? everyNight(m, r, night, all[r.source] || {}) : [];
-      if (!all) for (let i = 1; i <= NIGHTS; i++) {
-        const x = read(m, by[back(night, i)]);
-        if (x && x.scale === r.scale) nights.push({ i, v: x.v });
-      }
-      const before = Array(NIGHTS).fill(null);
-      for (const n of nights) if (n.i <= NIGHTS) before[n.i - 1] = n.v;
-      const older = nights.filter(n => n.i > LATEST), pool = older.length < MIN_NIGHTS ? nights : older;
-      out[m.id] = { m, r, before, count: nights.length, pool, level: all ? pool : sinceStep(m, pool) };
+      if (r) out[m.id] = { m, r, nights: everyNight(m, night, all ? all[r.source] || {} : by) };
+    }
+    // A step in one reading marks a change in how the app works them out, so its other readings start there too
+    for (const { m, r, nights } of Object.values(out)) {
+      const own = settled(nights.filter(n => n.scale === r.scale)), level = m.signed ? own : sinceStep(m, own);
+      if (level.length < own.length) start[r.source] = Math.min(start[r.source] || Infinity, level[level.length - 1].i);
+    }
+    for (const b of Object.values(out)) {
+      Object.assign(b, lineUp(b.m, b.r, b.nights, start[b.r.source] || Infinity));
+      b.before = Array(NIGHTS).fill(null);
+      for (const n of b.nights) if (n.i <= NIGHTS) b.before[n.i - 1] = n.v;
+      b.count = b.nights.length; b.level = settled(b.nights);
     }
     const known = Object.values(out).filter(b => b.count >= MIN_NIGHTS);
-    // A step in one reading marks a change in the wearable's data, so its other readings start there too
-    const start = {};
-    for (const b of known) if (b.level.length < b.pool.length) start[b.r.source] = Math.min(start[b.r.source] || NIGHTS, b.level[b.level.length - 1].i);
-    if (!all) for (const b of known) {
-      const since = b.level.filter(n => n.i <= (start[b.r.source] || NIGHTS));
-      if (since.length >= MIN_NIGHTS) b.level = since;
-    }
     let off = new Set();
     const settle = () => { for (const b of known) {
       const calm = b.level.filter(n => !off.has(n.i)); b.used = calm.length * 2 < b.level.length ? b.level : calm;
@@ -138,7 +174,7 @@
     const late = line.slice(-3).filter(num), early = line.slice(-7, -3).filter(num), step = late.length > 1 && early.length > 1 ? mean(late) - mean(early) : null;
     const state = value > hi ? 'above' : value < lo ? 'below' : 'usual';
     return Object.assign(out, { state, bit: state !== 'usual' && value >= at(-2) && value <= at(2), value, mid, sd: b.sd, lo, hi, lo2: at(-2), hi2: at(2), swing: Math.abs(r.v - b.mid) / b.sd, line,
-      used: b.used.length, since: b.level.length < b.pool.length ? back(night, b.level[b.level.length - 1].i) : null,
+      used: b.used.length, shifts: b.shifts.map(x => Object.assign({}, x, { before: x.before && back(night, x.before) })),
       direction: step === null ? null : step > b.sd ? 'rising' : step < -b.sd ? 'falling' : 'steady' });
   }
 
@@ -224,7 +260,7 @@ function renderSnapshot(iso) {
     const when = sel || late && !old ? 'picked' : old ? 'old' : S.night && S.night < today ? 'waiting' : 'today';
     const T = HealthTakeaway.snapshot(S, when, S.night && dayName(S.night));
     if (late) Object.assign(T, { cls: 'is-older', chip: T.chip || dayName(S.night) });
-    box.replaceChildren(head, takeCard(T), snapRows(S, iso, old || late), ...(EVERY ? snapNights(S) : []));
+    box.replaceChildren(head, takeCard(T), snapRows(S, iso, old || late), ...snapNights(S));
     box.classList.toggle('is-older', late);
     return inkTakes();
   }
@@ -233,7 +269,7 @@ function renderSnapshot(iso) {
   else if (!sel && S.night && S.night < today) text = 'Nothing from last night yet, so this is ' + dayName(S.night).toLowerCase() + '. ' + text;
   list.append(balanceTile(iso), ...S.measures.map(r => measureTile(r, old)));
   box.replaceChildren(head, h('p', 'hl-say', text), list,
-    h('small', 'hl-snap-note', 'Usual is your own range over your normal nights in the 30 before, from the same wearable. Not a diagnosis.'));
+    h('small', 'hl-snap-note', 'Usual is your own range over all your normal nights from the same wearable. Not a diagnosis.'));
 }
 function snapTile(cls, name, value, unit, chip) {
   const li = h('li', 'hl-snap-tile ' + cls), val = h('div', 'hl-snap-val');

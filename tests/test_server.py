@@ -988,16 +988,18 @@ class SnapshotTest(unittest.TestCase):
         r = self.night(resting_hr_bpm=[60, 52, 49] + self.NEW + self.OLD, skin_temp_delta_c=[0.9] + self.TEMPS * 3)
         rhr, temp = r['rhr'], r['temp']
         self.assertEqual((rhr['state'], rhr['bit'], rhr['value'], rhr['mid'], rhr['lo'], rhr['hi']), ('above', False, 60, 45, 43, 47))
-        self.assertEqual((rhr['used'], rhr['since']), (10, (END - dt.timedelta(days=12)).isoformat()))
+        # the 18 older nights count too, on the level he reads at now (#80)
+        since = (END - dt.timedelta(days=12)).isoformat()
+        self.assertEqual((rhr['used'], rhr['shifts']), (28, [{'source': 'w', 'by': -8, 'before': since}]))
         self.assertEqual((temp['state'], temp['hi']), ('above', 0.4))       # a wide spread, still never usual
         # the older level's noisy temperatures are left out with its heart rates: +0.9 is off, not a bit off
         r = self.night(resting_hr_bpm=[60, 52, 49] + self.NEW + self.OLD, skin_temp_delta_c=[0.9, 0.3, 0.2, 0.1, -0.1, 0.0, 0.2, -0.2, 0.1, 0.0, -0.1, 0.2, 0.0] + (self.TEMPS * 2)[:18])
-        self.assertEqual((r['temp']['state'], r['temp']['bit'], r['temp']['used'], r['temp']['since']), ('above', False, 10, rhr['since']))
+        self.assertEqual((r['temp']['state'], r['temp']['bit'], r['temp']['used']), ('above', False, 10))
         # ill nights among the normal ones, on the same level: left out for every measure
         ill = [60, 47, 45] + [58, 57, 59, 58] + (self.NEW * 3)[:24]
         r = self.night(resting_hr_bpm=ill, hrv_ms=[65, 65, 65] + [64] * 4 + [65] * 24)
         self.assertEqual((r['rhr']['mid'], r['rhr']['hi'], r['rhr']['used'], r['hrv']['used']), (45, 47, 24, 24))
-        self.assertIsNone(r['rhr']['since'])
+        self.assertEqual(r['rhr']['shifts'], [])
 
     def test_a_bit_off_then_off(self):
         at = lambda v, spread=self.NEW: (lambda r: (r['state'], r['bit']))(self.night(resting_hr_bpm=[v] + (spread * 4)[:30])['rhr'])
@@ -1031,15 +1033,40 @@ class SnapshotTest(unittest.TestCase):
         return json.loads(subprocess.run(['node', '-e', code], capture_output=True, text=True, check=True).stdout)
 
     def test_all_history_is_one_usual_across_both_apps(self):
-        at = lambda all_, **k: {r['m']['id']: r for r in self.every('H.snapshot(days, day, false, ' + all_ + ').measures', **k)}
-        now, every = at('undefined', whoop=45), at('every', whoop=45)
-        self.assertEqual({k: r['used'] for k, r in now.items()}, dict.fromkeys(('rhr', 'hrv', 'temp', 'breath'), 11))     # as before: NOOP's own
+        at = lambda **k: {r['m']['id']: r for r in self.every('H.snapshot(days, day, false, every).measures', **k)}
+        every = at(whoop=45)
         self.assertEqual({k: r['used'] for k, r in every.items()}, dict.fromkeys(('rhr', 'hrv', 'temp', 'breath'), 197))  # all but the latest 2
         self.assertEqual((every['temp']['mid'], every['temp']['lo'], every['temp']['hi']), (0, -0.2, 0.2))    # 33.6 is WHOOP's own middle
-        # a slightly different level still counts, and nothing is left out for being old
-        r = at('every', noop=60, whoop=48)['rhr']
-        self.assertEqual((r['mid'], r['used'], r['since']), (48, 197, None))
-        self.assertEqual(self.every("H.usualOf('rhr', days, day, every)", noop=60, whoop=48), 48)                        # the Recovery card agrees
+        # about the same level: joined as they are, and nothing is left out for being old
+        r = at(noop=60, whoop=46)['rhr']
+        self.assertEqual((r['mid'], r['used'], r['shifts']), (47, 197, []))
+
+    def test_two_apps_at_different_levels_are_lined_up(self):
+        """#80: WHOOP reads 52-54 and NOOP 45-47 on one strap: WHOOP's nights move onto NOOP's scale, per reading."""
+        rows = "H.snapshot(days, day, false, every).measures"
+        rhr, hrv, _, breath = self.every(rows)
+        self.assertEqual((rhr['state'], rhr['mid'], rhr['lo'], rhr['hi'], rhr['used']), ('usual', 46, 44, 48, 197))
+        self.assertEqual((rhr['shifts'], hrv['shifts'], breath['shifts']), ([{'source': 'whoop', 'by': -7, 'before': None}], [], []))
+        self.assertEqual(self.every("H.usualOf('rhr', days, day, every)"), 46)                    # the Recovery card agrees
+        ill = self.every("(days[day].resting_hr_bpm = 59, " + rows + "[0])")
+        self.assertEqual((ill['state'], ill['bit'], round(ill['swing'], 1)), ('above', False, 6.5))
+        # HRV and breathing rate too
+        move = "(Object.values(days).forEach(d => { if (d.origins) { d.hrv_ms -= 20; d.respiratory_rate += 2; } }), " + rows + ")"
+        _, hrv, _, breath = self.every(move)
+        self.assertEqual((hrv['mid'], hrv['shifts'][0]['by'], breath['mid'], breath['shifts'][0]['by']), (62, 20, 15, -2))
+
+    def test_an_app_that_holds_nights_at_the_old_level_still_lines_up(self):
+        """#80: NOOP itself sent 12 nights at WHOOP's level before its own start; they do not pull its middle up."""
+        early = "Object.keys(days).sort().slice(-26, -14).forEach(d => { delete days[d].origins; })"
+        r = self.every("(" + early + ", H.snapshot(days, day, false, every).measures[0])")
+        self.assertEqual((r['state'], r['mid'], r['used']), ('usual', 46, 197))
+        self.assertEqual({(x['source'], x['by'], x['before']) for x in r['shifts']}, {('whoop', -7, None), ('noop', -7, '2026-10-07')})
+
+    def test_a_level_that_is_not_known_yet_is_left_out(self):
+        rows = "H.snapshot(days, day, false, every).measures[0]"
+        few = self.every(rows, noop=5)                                        # 4 earlier nights from the app he uses now
+        self.assertEqual((few['state'], few['nights']), ('learning', 4))
+        self.assertEqual(self.every(rows, nights=20)['used'], 11)             # 6 WHOOP nights: only NOOP's own count
 
     def test_all_history_keeps_its_rules(self):
         # an ill night long ago is left out for every reading
@@ -1189,7 +1216,7 @@ class TabsTest(unittest.TestCase):
             ['Breathing rate', 'Last: 15.0 per min, ' + before, '-', 'No reading'],
             ['Activity vs recovery', day, '14', 'active minutes', 'Recovery 71%']])
         self.assertEqual(out['line'], 5)                                          # the test's svg stub ignores tag names
-        self.assertIn('Your usual is 49 to 53 bpm, from 28 normal nights in the 30 before', out['taps'][0][0])
+        self.assertIn('Your usual is 49 to 53 bpm, based on 37 normal nights', out['taps'][0][0])
         self.assertIn('+7 vs your usual 51. Your normal swing from night to night is about 2.0 bpm.', out['taps'][0][1])
         self.assertIn('Your usual is 14.5 to 15.5 per min', out['taps'][3][0])
 
@@ -1236,16 +1263,21 @@ class TabsTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_snapshot_says_how_many_nights_the_usual_comes_from(self):
         look = """
-        const days = %s, S = f => module.exports.snapshot(days, DAY, false, f), DAY = '2026-10-20';
-        const at = every => { EVERY = every; const s = S(every || undefined); all(snapRow(s.measures[0], false), 'button')[0].onclick(); return [snapNights(s).map(words), words(sheet[1][0])[0]]; };
-        console.log(JSON.stringify([at({ w: days }), at(null)[1]]));
+        const days = %s, S = module.exports.snapshot(days, '2026-10-20', false);
+        all(snapRow(S.measures[0], false), 'button')[0].onclick();
+        console.log(JSON.stringify([snapNights(S).map(words), words(sheet[1][0])[0]]));
         """
         days = SnapshotTest().days(60)
         days['2026-09-01']['hrv_ms'] = None
-        (foot, sheet), off = self.run_js(look % json.dumps(days))
+        foot, sheet = self.run_js(look % json.dumps(days))
         self.assertEqual(foot, [['Your usual is based on 56 to 57 normal nights.']])
-        self.assertIn('based on 57 normal nights', sheet)
-        self.assertIn('normal nights in the 30 before with the same wearable', off)
+        self.assertIn('based on 57 normal nights: all that Health has from the same wearable.', sheet)
+        # another app's older nights at another level: the note says they were moved, the sheet by how much (#80)
+        for d in sorted(days)[:40]:
+            days[d].update(resting_hr_bpm=days[d]['resting_hr_bpm'] + 8, origins={'resting_hr_bpm': 'WHOOP'})
+        foot, sheet = self.run_js(look % json.dumps(days))
+        self.assertEqual(foot, [['Your usual is based on 56 to 57 normal nights, older WHOOP nights adjusted to match w.']])
+        self.assertIn('older WHOOP nights adjusted by \u22128 bpm to match w.', sheet)
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_fitness_rows_say_unit_kind_and_window_and_what_is_missing(self):
@@ -2261,7 +2293,7 @@ class BloodTest(unittest.TestCase):
 
 
 class EveryNightTest(unittest.TestCase):
-    """#77: /api/nights joins the nights of one strap, one record per date, and exists only while the switch is on."""
+    """#77: /api/nights joins the nights of one strap, one record per date."""
 
     def test_nights_per_strap(self):
         cons = [Connector('wizard-noop', 'NOOP', 'noop', 'Strain', 21, 10), Connector('wizard-whoop', 'WHOOP', 'whoop', 'Strain', 21, 450),
@@ -2285,12 +2317,6 @@ class EveryNightTest(unittest.TestCase):
         try:
             S.pull_all(force=True)
             S._setting('primary', 'wizard-noop')
-            self.assertNotIn('usual_all_history', S.status_info())
-            with self.assertRaises(urllib.error.HTTPError) as e:
-                urllib.request.urlopen(url)
-            self.assertEqual(e.exception.code, 404)
-            S.switch_on = lambda sid: sid == 'usual-all-history'
-            self.assertTrue(S.status_info()['usual_all_history'])
             strap, oura = json.loads(urllib.request.urlopen(url).read())['straps']
             self.assertEqual((strap['sources'], oura['sources']), (['wizard-noop', 'wizard-whoop'], ['wizard-oura']))
             nights = {n['date']: n for n in strap['nights']}
