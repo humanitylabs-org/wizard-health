@@ -205,7 +205,8 @@
   const isOff = rows => { const s = rows.filter(r => unwell(r.m, r.state)); return s.length > 1 || s.some(r => !r.bit); };
   // Which readings moved from night i + 1 to night i (0 = this one), by how far each is from usual, in spreads. Both nights
   // are held against this night's usual, on the readings they share; one within usual on both did not move. way: worse or
-  // better when most of the readings went that way, same when none moved, else mixed. null: one that is off now was not read.
+  // better when most readings went that way (of all those read, or of those off usual when none went the other way), same
+  // when none moved, else mixed. null: one that is off now was not read.
   const MOVED = 0.5;                                                   // no more than this is about the same
   function moved(rows, i) {
     const known = rows.filter(r => r.line), at = (r, n) => r.line[r.line.length - 1 - n];
@@ -213,12 +214,12 @@
     if (!both.length || known.some(r => unwell(r.m, r.state) && !both.includes(r))) return null;
     const side = (r, n) => { const v = Number(at(r, n).toFixed(r.m.digits)); return v > r.hi ? 'above' : v < r.lo ? 'below' : 'usual'; };
     const far = (r, n) => { const z = (at(r, n) - r.mid) / r.sd * (r.m.strain === 'above' ? 1 : -1); return r.m.either ? Math.abs(z) : Math.max(0, z); };
-    const moves = [];
-    for (const r of both) {
+    const off = both.filter(r => [i, i + 1].some(n => unwell(r.m, side(r, n)))), moves = [];
+    for (const r of off) {
       const by = far(r, i) - far(r, i + 1);
-      if (Math.abs(by) > MOVED && [i, i + 1].some(n => unwell(r.m, side(r, n)))) moves.push({ id: r.m.id, way: by > 0 ? 'worse' : 'better', up: at(r, i) > at(r, i + 1) });
+      if (Math.abs(by) > MOVED) moves.push({ id: r.m.id, way: by > 0 ? 'worse' : 'better', up: at(r, i) > at(r, i + 1) });
     }
-    const most = way => moves.filter(x => x.way === way).length * 2 > both.length;
+    const most = way => { const n = moves.filter(x => x.way === way).length; return n * 2 > (n === moves.length ? off : both).length; };
     return { moves, way: most('worse') ? 'worse' : most('better') ? 'better' : moves.length ? 'mixed' : 'same' };
   }
   // nights: nights off in a row up to this one (0 = this one is not off); after: nights off in a row just before it.

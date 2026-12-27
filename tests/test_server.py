@@ -1395,6 +1395,9 @@ class TakeawayTest(unittest.TestCase):
         # two far worse and two the same is not most of them, nor is one that jumped (the average would say worse)
         self.assertEqual(way((60, 40, 3, 18), (60, 40, 1.5, 15.5)), ('mixed', 0))
         self.assertEqual(self.card([(56, 46, 4, 15), (60, 40, 1.5, 16)])[0]['way'], 'better')
+        # readings within usual on both nights have no say, unless one that is off went the other way
+        self.assertEqual(way((60, 40, -.1, 13.7), (55, 47, -.1, 13.7)), ('worse', 0))
+        self.assertEqual(way((58, 53, 2.05, 16.6), (60, 53, .9, 14.6)), ('mixed', 0))
         # a reading within usual on both nights did not move
         self.assertEqual(self.card([(60, 60, -.1, 13.7), (60, 50, -.1, 13.7)])[0]['moves'], [])
 
@@ -1404,6 +1407,7 @@ class TakeawayTest(unittest.TestCase):
                          'Fighting something, 3rd night off: heart rate, HRV and breathing higher, temperature closer to usual.')
         self.assertEqual(say([('hrv', 'worse', False), ('temp', 'better', False)], 'picked'), 'Fighting something, 3rd night off: heart less steady, temperature closer to usual.')
         # the one reading that stands out is not named twice
+        self.assertEqual(say([('rhr', 'better', False), ('hrv', 'worse', False)], hrv='below'), 'Only your HRV is down, 3rd night off: heart steadier.')
         self.assertEqual(say([('hrv', 'worse', False)], hrv='below'), 'Only your HRV is down: 3rd night off, further from usual than yesterday.')
 
     def test_snapshot_never_shows_missing_as_normal(self):

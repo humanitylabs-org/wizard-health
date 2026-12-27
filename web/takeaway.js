@@ -29,9 +29,10 @@
     if (!strain.length) return ['Carry on', (trend.after ? 'Back from ' + nightsOff(trend.after) + '. ' : '') + (long ? nth(trend.nights) + ' night off, but' : 'Unusual, but') + ' nothing that ' + (now ? 'points' : 'pointed') + ' to stress or illness.'];
     const way = now ? { worse: 'worse than yesterday', better: trend.better > 1 ? 'improving for ' + trend.better + ' nights' : 'better than yesterday', same: long ? 'no better yet' : '' }
       : { worse: 'worse than before', better: 'improving', same: long ? 'no better' : '' };
-    const one = strain.length === 1 && strain[0], alone = mixed && one && trend.moves.length === 1 && trend.moves[0].id === one.m.id;
+    // the one reading that stands out is named already, so only the others are, or how it moved when they did not
+    const one = strain.length === 1 && strain[0], others = mixed ? trend.moves.filter(x => !one || x.id !== one.m.id) : [], alone = mixed && !others.length;
     if (alone) way.mixed = (trend.moves[0].way === 'better' ? 'closer to' : 'further from') + ' usual than ' + (now ? 'yesterday' : 'before');
-    else if (mixed) way.mixed = movesWords(trend.moves);
+    else if (mixed) way.mixed = movesWords(others);
     const nights = long ? nth(trend.nights) + ' night off' : '', facts = [nights, way[trend.way]].filter(Boolean).join(', ');
     // a mixed night takes more words, so the rest is kept short: "Fighting something, 3rd night off: ..."
     const tell = (action, picture) => [action, (mixed && !alone ? picture.replace(/^Your body (?:is|was) still (.)/, (_, c) => c.toUpperCase()) + (long ? ', ' + nights : '') + ': ' + way.mixed
