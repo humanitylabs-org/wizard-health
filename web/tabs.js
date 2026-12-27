@@ -75,8 +75,7 @@ function snapUsual(r) {
   const off = Number((r.value - r.mid).toFixed(r.m.digits)), by = Math.abs(off).toFixed(r.m.digits);
   return (off ? (off > 0 ? '+' : '\u2212') + by + ' vs' : 'Same as') + ' your usual ' + snapNum(r, r.mid);
 }
-// Switch snapshot-swing (#72): how much that is for this owner, in his own night-to-night spreads, and drawn as a bar
-const swingOn = () => !!(ST && ST.snapshot_swing);
+// How much that is for this owner, in his own night-to-night spreads, drawn as a bar (#72, on for everyone)
 const times = n => (n < 9.95 ? Number(n.toFixed(1)) : Math.round(n)) + '\u00d7';
 function snapSwing(r) {
   if (r.state === 'usual') return r.value === r.mid ? 'Same as your usual' : 'Within your normal swing';
@@ -98,10 +97,10 @@ function swingBar(r, cls) {
 function snapRow(r, old) {
   const m = r.m, L = r.last, [word, colour] = snapState(r), name = r.absolute ? 'Wrist temperature' : m.name, open = () => openReading(name, r);
   if (r.state === 'missing') return valueRow('', name, L ? 'Last: ' + snapNum(L, L.value) + ' ' + m.unit + ', ' + dayName(L.date) : 'Not sent by your wearable in the last 30 days', DASH, '', word, open);
-  const swing = swingOn(), young = r.state === 'learning', so = r.nights + ' of ' + r.need;
-  const far = young ? swing ? 'Too few nights yet (' + so + ')' : so + ' nights' : swing ? snapSwing(r) : snapUsual(r);
+  const young = r.state === 'learning', so = r.nights + ' of ' + r.need;
+  const far = young ? 'Too few nights yet (' + so + ')' : snapSwing(r);
   const li = valueRow(old ? '' : colour, name, far + ' \u00b7 ' + dayName(r.date), snapNum(r, r.value), m.unit, word, open);
-  if (swing && !young) li.children[0].append(swingBar(r, old ? '' : colour));
+  if (!young) li.children[0].append(swingBar(r, old ? '' : colour));
   return li;
 }
 // What the bar and its label stand for, in the reading's own unit
@@ -110,7 +109,7 @@ const swingNote = (r, bar) => note(snapUsual(r) + '. Your normal swing from nigh
 function openReading(name, r) {
   const d = r.state === 'missing' ? r.last : r, parts = [];
   if (d && d.line) parts.push(note('Your usual is ' + snapNum(d, d.lo) + ' to ' + snapNum(d, d.hi) + ' ' + r.m.unit + ', from ' + d.used + ' normal nights in the 30 before with the same wearable.'
-    + (d.since ? ' Nights before ' + short(d.since) + ' are left out, because your readings moved to a new level then.' : '')), ...(swingOn() ? [swingNote(d, d === r)] : []), snapLine(d),
+    + (d.since ? ' Nights before ' + short(d.since) + ' are left out, because your readings moved to a new level then.' : '')), swingNote(d, d === r), snapLine(d),
     note((SNAP_DIR[d.direction] || 'Too few nights for a direction') + '. The line is the last two weeks, up to ' + short(d.date) + (d.source ? ', from ' + srcName(d.source) : '') + '.'));
   else parts.push(note(d ? 'Health needs ' + d.need + ' earlier nights to know your usual. It has ' + d.nights + '.' : 'Your wearable has not sent this in the last 30 days.'));
   openSheet(name, [...parts, note('Not a diagnosis.')], 'lab');
