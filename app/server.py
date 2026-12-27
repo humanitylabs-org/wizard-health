@@ -1640,7 +1640,7 @@ def days_list(args):
             'days': [_with_meta(d, names) for d in mark_incomplete(_read(view, frm, to, _limit(args, 100, 400)), info)]}
 
 
-# ---- every night for the owner's usual (#77, switch usual-all-history) ----
+# ---- every night for the owner's usual (#77) ----
 # WHOOP's own app and NOOP read the same strap, so their nights are one history; any other wearable is its own.
 WHOOP_STRAP = {'whoop', 'noop'}
 NIGHT_KEYS = ('resting_hr_bpm', 'hrv_ms', 'skin_temp_delta_c', 'skin_temp_c', 'respiratory_rate')
@@ -2137,10 +2137,8 @@ def status_info():
            'connectors': info['connectors'], 'connected': any(s['connected'] for s in info['sources']),
            'choose_primary': info['choose_primary']}
     # a page feature's switch reaches the page only while it is on; #39's own Snapshot, #43/#45's four tabs, #60's
-    # waiting-for-last-night banner and #72's swing bar are on for everyone now, so the page no longer needs to be
-    # told about any of them.
-    if switch_on('usual-all-history'):
-        out['usual_all_history'] = True
+    # waiting-for-last-night banner, #72's swing bar and #77's usual from all history are on for everyone now, so the
+    # page no longer needs to be told about any of them.
     return out
 
 
@@ -3052,7 +3050,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, daily_summary(query))
             if path == '/api/days':
                 return self.send(200, days_list(query))
-            if path == '/api/nights' and switch_on('usual-all-history'):
+            if path == '/api/nights':
                 return self.send(200, every_night())
             if path == '/api/report':
                 return self.send(200, report_section(query))
@@ -3185,10 +3183,6 @@ SWITCHES = [
      'description': "The Health card in the morning report adds an Activity tile for yesterday (strain vs that day's "
                     "recovery target: did you hit it) and an Activity row in the 7-day strip. Today is never shown.",
      'default': False, 'issues': ['humanitylabs-org/wizard-health#5']},
-    {'id': 'usual-all-history', 'name': 'Work out your usual from all your history',
-     'description': "Snapshot's usual and normal swing come from every night Health has from the same strap (WHOOP and NOOP "
-                    "count as one), not only the last 30, and it says how many nights that is.",
-     'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#77']},
 ]
 _SW_CONTRACT = 'wizard.app-switches/1'
 _SW_ROUTE = _sw_re.compile(r'(?:/[a-z0-9][a-z0-9-]{0,62})?/api/switches/?')
@@ -3324,8 +3318,9 @@ wizard_switches_install(Handler)
 # #39: its content now shows only inside that always-on Snapshot tab, so its own switch does nothing; naps-in-sleep,
 # #59: naps always count toward the day's sleep; waiting-night, #60: Snapshot and Recovery & Sleep always say when
 # last night's readings are not in yet; snapshot-swing, #72: every Snapshot row always shows the swing bar and
-# label), so a stored value is dropped.
-RETIRED_SWITCHES = ('manual-log', 'blood-results', 'tabs', 'snapshot', 'naps-in-sleep', 'waiting-night', 'snapshot-swing')
+# label; usual-all-history, #77 and #80: the usual always comes from every night), so a stored value is dropped.
+RETIRED_SWITCHES = ('manual-log', 'blood-results', 'tabs', 'snapshot', 'naps-in-sleep', 'waiting-night', 'snapshot-swing',
+                    'usual-all-history')
 
 
 def forget_retired_switches():

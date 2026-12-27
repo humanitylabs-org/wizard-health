@@ -113,9 +113,6 @@
         "responses": {
           "200": {
             "description": "OK"
-          },
-          "404": {
-            "description": "The switch usual-all-history is off"
           }
         },
         "description": "`straps`: one entry per strap with its `sources` (WHOOP and NOOP read the same one) and `nights`, one record per date."

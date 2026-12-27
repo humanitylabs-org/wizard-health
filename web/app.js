@@ -7,7 +7,7 @@ const el = id => document.getElementById(id);
 const SVG = 'http://www.w3.org/2000/svg';
 const DAY = 86400000;
 let ST = null, SUM = null, DAYS = [], BY = {}, pollTimer = null;
-let EVERY = null;          // switch usual-all-history (#77): source -> every night of the strap it reads; null while off
+let EVERY = null;          // source -> every night of the strap it reads (#77)
 let sel = null;            // the selected date (ISO); null = the newest day ("today")
 let METRIC = 'activity';   // narrow windows: the metric shown; always opens on Activity (what to do today)
 let hoverIso = null;
@@ -838,7 +838,7 @@ new ResizeObserver(() => {
 const CACHE = 'wizard-health.screen.v6';
 function saveCache() { try { localStorage.setItem(CACHE, JSON.stringify({ ST, SUM, DAYS, EVERY })); } catch (e) {} }
 function loadCache() {
-  try { const c = JSON.parse(localStorage.getItem(CACHE) || 'null'); if (c && c.ST) { ST = c.ST; SUM = c.SUM; EVERY = c.EVERY || null; setDays(c.DAYS || []); return true; } } catch (e) {}
+  try { const c = JSON.parse(localStorage.getItem(CACHE) || 'null'); if (c && c.ST && (c.EVERY || !c.SUM)) { ST = c.ST; SUM = c.SUM; EVERY = c.EVERY; setDays(c.DAYS || []); return true; } } catch (e) {}
   return false;
 }
 function setDays(days) { DAYS = days; BY = {}; for (const d of days) BY[d.date] = d; }
@@ -852,12 +852,12 @@ async function loadData() {
   if (!hasData()) { SUM = null; EVERY = null; setDays([]); return; }
   const p = primary(), to = p && p.latest_date;
   const q = to ? `&from=${addDays(to, -399)}&to=${to}` : '';
-  const [sum, days, nights] = await Promise.all([api('api/summary'), api('api/days?limit=400' + q), ST.usual_all_history ? api('api/nights') : null]);
-  SUM = sum; EVERY = nights && everyNight(nights.straps); setDays(days.days || []);
+  const [sum, days, nights] = await Promise.all([api('api/summary'), api('api/days?limit=400' + q), api('api/nights')]);
+  SUM = sum; EVERY = everyNight(nights.straps); setDays(days.days || []);
   if (tabbed() && typeof loadFitness === 'function' && FIT_ASKED) loadFitness();   // its tiles carry a date, so they follow a sync too
   saveCache();
 }
-const sig = () => ST && JSON.stringify([ST.usual_all_history, ...ST.sources.map(x => [x.id, x.last_pull, x.days, x.primary, x.status, x.state])]);
+const sig = () => ST && JSON.stringify(ST.sources.map(x => [x.id, x.last_pull, x.days, x.primary, x.status, x.state]));
 async function refresh() {
   try {
     const before = sig();

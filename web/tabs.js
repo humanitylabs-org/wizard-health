@@ -70,10 +70,19 @@ function snapRows(S, iso, old) {
   ul.append(...S.measures.map(r => snapRow(r, old)), balanceRow(iso));
   return ul;
 }
-// Switch usual-all-history (#77): how many nights the usual comes from; a reading some nights lack has fewer
+// Which nights were moved onto the current app's scale (#80), one phrase each; with the amount for a single reading
+function shiftSays(r, amount) {
+  return r.shifts.map(x => {
+    const what = x.before ? srcName(x.source) + ' nights before ' + short(x.before) : 'older ' + srcName(x.source) + ' nights';
+    const by = amount ? ' by ' + (x.by > 0 ? '+' : '\u2212') + Math.abs(x.by).toFixed(r.m.digits) + ' ' + r.m.unit : '';
+    return what + ' adjusted' + by + ' to match ' + (x.before ? 'the newer ones' : srcName(r.source));
+  });
+}
+// How many nights the usual comes from (#77); a reading some nights lack has fewer
 function snapNights(S) {
   const ns = S.measures.filter(r => r.line).map(r => r.used), lo = Math.min(...ns), hi = Math.max(...ns);
-  return ns.length ? [note('Your usual is based on ' + (lo < hi ? lo + ' to ' : '') + hi + ' normal nights.')] : [];
+  const moved = new Set(S.measures.filter(r => r.line).flatMap(r => shiftSays(r)));
+  return ns.length ? [note(['Your usual is based on ' + (lo < hi ? lo + ' to ' : '') + hi + ' normal nights', ...moved].join(', ') + '.')] : [];
 }
 // How far from the owner's usual
 function snapUsual(r) {
@@ -113,9 +122,8 @@ const swingNote = (r, bar) => note(snapUsual(r) + '. Your normal swing from nigh
   + (bar ? ' On the bar, the dark band is your normal range, the light band is a bit off and the dot is this night; an arrow is a night too far out to fit.' : ''));
 function openReading(name, r) {
   const d = r.state === 'missing' ? r.last : r, parts = [];
-  if (d && d.line) parts.push(note('Your usual is ' + snapNum(d, d.lo) + ' to ' + snapNum(d, d.hi) + ' ' + r.m.unit + (EVERY ? ', based on ' + d.used + ' normal nights: all that Health has from the same wearable.'
-    : ', from ' + d.used + ' normal nights in the 30 before with the same wearable.')
-    + (d.since ? ' Nights before ' + short(d.since) + ' are left out, because your readings moved to a new level then.' : '')), swingNote(d, d === r), snapLine(d),
+  if (d && d.line) parts.push(note('Your usual is ' + snapNum(d, d.lo) + ' to ' + snapNum(d, d.hi) + ' ' + r.m.unit + ', based on ' + d.used + ' normal nights: all that Health has from the same wearable'
+    + shiftSays(d, true).map(t => ', ' + t).join('') + '.'), swingNote(d, d === r), snapLine(d),
     note((SNAP_DIR[d.direction] || 'Too few nights for a direction') + '. The line is the last two weeks, up to ' + short(d.date) + (d.source ? ', from ' + srcName(d.source) : '') + '.'));
   else parts.push(note(d ? 'Health needs ' + d.need + ' earlier nights to know your usual. It has ' + d.nights + '.' : 'Your wearable has not sent this in the last 30 days.'));
   openSheet(name, [...parts, note('Not a diagnosis.')], 'lab');
