@@ -1247,7 +1247,7 @@ class TakeawayTest(unittest.TestCase):
 
 
 class WaitingNightTest(unittest.TestCase):
-    """#60, switch waiting-night: last night is not in yet (web/waiting.js, run in node)."""
+    """#60: last night is not in yet, always on (web/waiting.js, run in node)."""
     TODAY, YDAY, BEFORE = '2026-10-20', '2026-10-19', '2026-10-18'
     IN = {'sleep': {'asleep_h': 7}, 'readiness': {'state': 'scored', 'score': 70}}
 
@@ -1258,20 +1258,6 @@ class WaitingNightTest(unittest.TestCase):
     def state(self, by, day, night, readiness_date=None, hour=8):
         return self.js('W.state(' + json.dumps({'by': by, 'day': day, 'night': night, 'today': self.TODAY, 'hour': hour,
                                                 'sum': {'day': day, 'readiness_date': readiness_date or day}}) + ')')
-
-    def test_switch_is_off_by_default_and_reaches_the_page_only_when_on(self):
-        sys.path.insert(0, str(ROOT / 'app'))
-        import server as S
-        sw = next(x for x in S.SWITCHES if x['id'] == 'waiting-night')
-        self.assertEqual((sw['default'], sw['reason'], sw['issues']), (False, 'preference', ['humanitylabs-org/wizard-health#60']))
-        old = S.switch_on
-        try:
-            S.switch_on = lambda i: False
-            self.assertNotIn('waiting_night', S.status_info())
-            S.switch_on = lambda i: i == 'waiting-night'
-            self.assertIs(S.status_info()['waiting_night'], True)
-        finally:
-            S.switch_on = old
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_which_night_each_card_shows(self):
@@ -1823,16 +1809,18 @@ class ManualLogTest(unittest.TestCase):
         self.assertNotIn('blood-results', [x['id'] for x in S.SWITCHES])
         self.assertNotIn('snapshot', [x['id'] for x in S.SWITCHES])
         self.assertNotIn('naps-in-sleep', [x['id'] for x in S.SWITCHES])
+        self.assertNotIn('waiting-night', [x['id'] for x in S.SWITCHES])
         d = self.tmp / 'sw-5'; d.mkdir()
         old = os.environ.get('WIZARD_SWITCHES_DIR'); os.environ['WIZARD_SWITCHES_DIR'] = str(d)
         try:
-            (d / 'switches.json').write_text(json.dumps({'manual-log': False, 'blood-results': False, 'snapshot': False, 'naps-in-sleep': False, 'report-yesterday-activity': True}))
+            (d / 'switches.json').write_text(json.dumps({'manual-log': False, 'blood-results': False, 'snapshot': False, 'naps-in-sleep': False, 'waiting-night': False, 'report-yesterday-activity': True}))
             S.forget_retired_switches()
             self.assertEqual(json.loads((d / 'switches.json').read_text()), {'report-yesterday-activity': True})
             self.assertNotIn('manual-log', [x['id'] for x in S.switches_doc()['switches']])
             self.assertNotIn('blood-results', [x['id'] for x in S.switches_doc()['switches']])
             self.assertNotIn('snapshot', [x['id'] for x in S.switches_doc()['switches']])
             self.assertNotIn('naps-in-sleep', [x['id'] for x in S.switches_doc()['switches']])
+            self.assertNotIn('waiting-night', [x['id'] for x in S.switches_doc()['switches']])
         finally:
             if old is None: os.environ.pop('WIZARD_SWITCHES_DIR', None)
             else: os.environ['WIZARD_SWITCHES_DIR'] = old
