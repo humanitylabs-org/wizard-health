@@ -1148,22 +1148,22 @@ class TabsTest(unittest.TestCase):
         out = self.run_js('const DAYS = ' + json.dumps(days) + ', DAY = ' + json.dumps(END.isoformat()) + ';' + look)
         day, before = END.isoformat(), (END - dt.timedelta(days=1)).isoformat()
         self.assertEqual(out['rows'], [
-            ['Resting heart rate', '+7 vs your usual 51 \u00b7 ' + day, '58', 'bpm', 'Off, above'],
-            ['Heart rate variability (HRV)', 'Same as your usual 62 \u00b7 ' + day, '62', 'ms', 'In usual range'],
-            ['Wrist temperature change', '\u22120.1 vs your usual 0.0 \u00b7 ' + day, out['rows'][2][2], '\u00b0C', 'In usual range'],
+            ['Resting heart rate', '3.5\u00d7 your normal swing \u00b7 ' + day, '58', 'bpm', 'Off, above'],
+            ['Heart rate variability (HRV)', 'Same as your usual \u00b7 ' + day, '62', 'ms', 'In usual range'],
+            ['Wrist temperature change', 'Within your normal swing \u00b7 ' + day, out['rows'][2][2], '\u00b0C', 'In usual range'],
             ['Breathing rate', 'Last: 15.0 per min, ' + before, '-', 'No reading'],
             ['Activity vs recovery', day, '14', 'active minutes', 'Recovery 71%']])
-        self.assertEqual(out['line'], 0)
+        self.assertEqual(out['line'], 5)                                          # the test's svg stub ignores tag names
         self.assertIn('Your usual is 49 to 53 bpm, from 28 normal nights in the 30 before', out['taps'][0][0])
+        self.assertIn('+7 vs your usual 51. Your normal swing from night to night is about 2.0 bpm.', out['taps'][0][1])
         self.assertIn('Your usual is 14.5 to 15.5 per min', out['taps'][3][0])
 
     SWING = """
         const rec4 = () => ({}), recov = () => null, focusOf = () => ({ value: '', say: '' });
         s = (tag, attrs) => { const n = h(tag, attrs.class); n.at = attrs; return n; };
-        const look = () => { const rows = all(snapRows(module.exports.snapshot(DAYS, DAY, false), DAY, false), 'li').slice(0, 4);
-          all(rows[0], 'button')[0].onclick();
-          return { rows: rows.map(r => words(r)[1]), bars: rows.map(r => { const b = all(r, 'svg').find(x => (x.cls || '').startsWith('hl-swing')); return b && b.kids.map(k => [k.cls || k.tag, k.at.cx || k.at.x, k.at.width]); }), tap: sheet[1].flatMap(words) }; };
-        const off = look(); ST = { snapshot_swing: true }; console.log(JSON.stringify({ off, on: look() }));
+        const rows = all(snapRows(module.exports.snapshot(DAYS, DAY, false), DAY, false), 'li').slice(0, 4);
+        all(rows[0], 'button')[0].onclick();
+        console.log(JSON.stringify({ rows: rows.map(r => words(r)[1]), bars: rows.map(r => { const b = all(r, 'svg').find(x => (x.cls || '').startsWith('hl-swing')); return b && b.kids.map(k => [k.cls || k.tag, k.at.cx || k.at.x, k.at.width]); }), tap: sheet[1].flatMap(words) }));
         """
 
     def swing(self, days):
@@ -1172,26 +1172,22 @@ class TabsTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_snapshot_swing_says_how_much_a_reading_matters(self):
-        """#72, switch snapshot-swing: the distance in the owner's own swings, on a bar with one scale for every row."""
+        """#72, on for everyone: the distance in the owner's own swings, on a bar with one scale for every row."""
         day = ' \u00b7 ' + END.isoformat()
         out = self.swing(SnapshotTest().days(resting_hr_bpm=59, hrv_ms=22, respiratory_rate=None))
-        self.assertEqual(out['off']['rows'][0], '+8 vs your usual 51' + day)
-        self.assertEqual(out['off']['bars'], [None] * 4)
-        self.assertNotIn('normal swing', ' '.join(out['off']['tap']))
-        rows, bars = out['on']['rows'], out['on']['bars']
+        rows, bars = out['rows'], out['bars']
         self.assertEqual(rows[:3], ['4\u00d7 your normal swing' + day, '10\u00d7 your normal swing' + day, 'Within your normal swing' + day])
-        self.assertEqual(rows[3], out['off']['rows'][3])                          # no reading: as before, and no bar
-        self.assertIsNone(bars[3])
+        self.assertIsNone(bars[3])                                                # no reading: no bar
         # 51 +/- 2 is normal, +/- 4 a bit off; the bar runs to eight swings each side
         self.assertEqual(bars[0], [['is-line', 0, '100%'], ['is-bit', '37.5%', '25.0%'], ['is-usual', '43.8%', '12.5%'], ['circle', '75.0%', None]])
         self.assertEqual(bars[1][3], ['svg', '0.0%', None])                       # past the end: an arrow there
-        self.assertIn('+8 vs your usual 51. Your normal swing from night to night is about 2.0 bpm.', out['on']['tap'][1])
+        self.assertIn('+8 vs your usual 51. Your normal swing from night to night is about 2.0 bpm.', out['tap'][1])
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_snapshot_swing_draws_no_bar_before_it_knows_the_spread(self):
-        on = self.swing(SnapshotTest().days(4))['on']
-        self.assertEqual(on['rows'][0], 'Too few nights yet (3 of 7) \u00b7 ' + END.isoformat())
-        self.assertEqual(on['bars'], [None] * 4)
+        out = self.swing(SnapshotTest().days(4))
+        self.assertEqual(out['rows'][0], 'Too few nights yet (3 of 7) \u00b7 ' + END.isoformat())
+        self.assertEqual(out['bars'], [None] * 4)
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_snapshot_swing_never_calls_a_capped_rise_normal(self):
@@ -1200,19 +1196,7 @@ class TabsTest(unittest.TestCase):
         for i, d in enumerate(sorted(days)):
             days[d]['skin_temp_delta_c'] = (-0.8, 0.0, 0.8)[i % 3]
         days[END.isoformat()]['skin_temp_delta_c'] = 0.5
-        self.assertRegex(self.swing(days)['on']['rows'][2], r'^0\.\d\u00d7 your normal swing, but high')
-
-    def test_snapshot_swing_reaches_the_page_only_while_on(self):
-        sys.path.insert(0, str(ROOT / 'app'))
-        import server as S
-        self.assertFalse(next(x for x in S.SWITCHES if x['id'] == 'snapshot-swing')['default'])
-        old = S.switch_on
-        try:
-            for on in (False, True):
-                S.switch_on = lambda i: on and i == 'snapshot-swing'
-                self.assertEqual(S.status_info().get('snapshot_swing'), True if on else None)
-        finally:
-            S.switch_on = old
+        self.assertRegex(self.swing(days)['rows'][2], r'^0\.\d\u00d7 your normal swing, but high')
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_fitness_rows_say_unit_kind_and_window_and_what_is_missing(self):
@@ -1911,10 +1895,11 @@ class ManualLogTest(unittest.TestCase):
         self.assertNotIn('snapshot', [x['id'] for x in S.SWITCHES])
         self.assertNotIn('naps-in-sleep', [x['id'] for x in S.SWITCHES])
         self.assertNotIn('waiting-night', [x['id'] for x in S.SWITCHES])
+        self.assertNotIn('snapshot-swing', [x['id'] for x in S.SWITCHES])
         d = self.tmp / 'sw-5'; d.mkdir()
         old = os.environ.get('WIZARD_SWITCHES_DIR'); os.environ['WIZARD_SWITCHES_DIR'] = str(d)
         try:
-            (d / 'switches.json').write_text(json.dumps({'manual-log': False, 'blood-results': False, 'snapshot': False, 'naps-in-sleep': False, 'waiting-night': False, 'report-yesterday-activity': True}))
+            (d / 'switches.json').write_text(json.dumps({'manual-log': False, 'blood-results': False, 'snapshot': False, 'naps-in-sleep': False, 'waiting-night': False, 'snapshot-swing': True, 'report-yesterday-activity': True}))
             S.forget_retired_switches()
             self.assertEqual(json.loads((d / 'switches.json').read_text()), {'report-yesterday-activity': True})
             self.assertNotIn('manual-log', [x['id'] for x in S.switches_doc()['switches']])
@@ -1922,6 +1907,7 @@ class ManualLogTest(unittest.TestCase):
             self.assertNotIn('snapshot', [x['id'] for x in S.switches_doc()['switches']])
             self.assertNotIn('naps-in-sleep', [x['id'] for x in S.switches_doc()['switches']])
             self.assertNotIn('waiting-night', [x['id'] for x in S.switches_doc()['switches']])
+            self.assertNotIn('snapshot-swing', [x['id'] for x in S.switches_doc()['switches']])
         finally:
             if old is None: os.environ.pop('WIZARD_SWITCHES_DIR', None)
             else: os.environ['WIZARD_SWITCHES_DIR'] = old

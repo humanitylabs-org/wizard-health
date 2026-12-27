@@ -2104,10 +2104,9 @@ def status_info():
     out = {'app': APP_ID, 'version': VERSION, 'primary': info['primary'], 'sources': info['sources'],
            'connectors': info['connectors'], 'connected': any(s['connected'] for s in info['sources']),
            'choose_primary': info['choose_primary']}
-    # a page feature's switch reaches the page only while it is on; #39's own Snapshot, #43/#45's four tabs and #60's
-    # waiting-for-last-night banner are on for everyone now, so the page no longer needs to be told about any of them.
-    if switch_on('snapshot-swing'):
-        out['snapshot_swing'] = True
+    # a page feature's switch reaches the page only while it is on; #39's own Snapshot, #43/#45's four tabs, #60's
+    # waiting-for-last-night banner and #72's swing bar are on for everyone now, so the page no longer needs to be
+    # told about any of them.
     return out
 
 
@@ -3150,10 +3149,6 @@ SWITCHES = [
      'description': "The Health card in the morning report adds an Activity tile for yesterday (strain vs that day's "
                     "recovery target: did you hit it) and an Activity row in the 7-day strip. Today is never shown.",
      'default': False, 'issues': ['humanitylabs-org/wizard-health#5']},
-    {'id': 'snapshot-swing', 'name': 'Show how much each Snapshot reading matters',
-     'description': "Each Snapshot reading gets a thin bar with your normal range, a wider a-bit-off range and a dot for the "
-                    "night, and says how far off it is in your own normal swings (\"4\u00d7 your normal swing\") instead of +13.",
-     'default': False, 'reason': 'preference', 'issues': ['humanitylabs-org/wizard-health#72']},
 ]
 _SW_CONTRACT = 'wizard.app-switches/1'
 _SW_ROUTE = _sw_re.compile(r'(?:/[a-z0-9][a-z0-9-]{0,62})?/api/switches/?')
@@ -3288,8 +3283,9 @@ wizard_switches_install(Handler)
 # #43, #45 and wizard-os#1867: Health always opens in the four tabs, each leading with its takeaway card; snapshot,
 # #39: its content now shows only inside that always-on Snapshot tab, so its own switch does nothing; naps-in-sleep,
 # #59: naps always count toward the day's sleep; waiting-night, #60: Snapshot and Recovery & Sleep always say when
-# last night's readings are not in yet), so a stored value is dropped.
-RETIRED_SWITCHES = ('manual-log', 'blood-results', 'tabs', 'snapshot', 'naps-in-sleep', 'waiting-night')
+# last night's readings are not in yet; snapshot-swing, #72: every Snapshot row always shows the swing bar and
+# label), so a stored value is dropped.
+RETIRED_SWITCHES = ('manual-log', 'blood-results', 'tabs', 'snapshot', 'naps-in-sleep', 'waiting-night', 'snapshot-swing')
 
 
 def forget_retired_switches():
