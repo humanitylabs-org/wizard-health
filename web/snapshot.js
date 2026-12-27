@@ -12,12 +12,12 @@
   // floor: the smallest spread, so a very steady person is not flagged for ordinary night-to-night noise.
   // step: how far one app's values must jump before they count as a new level.
   // cap: this far above usual is never shown as usual, however much the nights vary (#56).
-  // strain: the side of usual a strained body moves to.
+  // strain: the side of usual a strained body moves to. either: the other side is no good sign, so it is off as well.
   const MEASURES = [
     { id: 'rhr', name: 'Resting heart rate', key: 'resting_hr_bpm', unit: 'bpm', digits: 0, floor: 2, step: 5, cap: 5, strain: 'above' },
     { id: 'hrv', name: 'Heart rate variability (HRV)', key: 'hrv_ms', unit: 'ms', digits: 0, floor: 4, step: 10, strain: 'below' },
-    { id: 'temp', name: 'Wrist temperature change', key: 'skin_temp_delta_c', unit: '\u00b0C', digits: 1, floor: 0.2, step: 0.5, cap: 0.5, signed: true, strain: 'above' },
-    { id: 'breath', name: 'Breathing rate', key: 'respiratory_rate', unit: 'per min', digits: 1, floor: 0.5, step: 1.5, strain: 'above' },
+    { id: 'temp', name: 'Wrist temperature change', key: 'skin_temp_delta_c', unit: '\u00b0C', digits: 1, floor: 0.2, step: 0.5, cap: 0.5, signed: true, strain: 'above', either: true },
+    { id: 'breath', name: 'Breathing rate', key: 'respiratory_rate', unit: 'per min', digits: 1, floor: 0.5, step: 1.5, strain: 'above', either: true },
   ];
   const STRAIN = Object.fromEntries(MEASURES.map(m => [m.id, m.strain]));
   const num = v => typeof v === 'number' && Number.isFinite(v);
@@ -197,27 +197,40 @@
   }
 
   // ---------- what one night's rows cannot say (#69): how long it has been off, and which way it is going ----------
-  // A night is off with one reading well off towards strain, or two a bit off; a single one a bit off is ordinary noise.
+  // The readings off usual, as the rows judge them: temperature and breathing on either side, resting heart rate and HRV
+  // only towards strain (a calmer heart is a good night). A night is off with one of them well off, or two a bit off; a
+  // single one a bit off is ordinary noise (#83).
   const strained = rows => rows.filter(r => r.state === STRAIN[r.m.id]);
-  const isOff = rows => { const s = strained(rows); return s.length > 1 || s.some(r => !r.bit); };
-  // How far towards strain the readings moved from night i + 1 to night i (0 = this one), in spreads per reading. Both
-  // nights are held against this night's usual, on the readings they share; null when one that is off now was not read.
-  const MOVED = 0.5;                                                   // less than this is about the same
+  const unwell = (m, state) => (state === 'above' || state === 'below') && (m.either || state === m.strain);
+  const isOff = rows => { const s = rows.filter(r => unwell(r.m, r.state)); return s.length > 1 || s.some(r => !r.bit); };
+  // Which readings moved from night i + 1 to night i (0 = this one), by how far each is from usual, in spreads. Both nights
+  // are held against this night's usual, on the readings they share; one within usual on both did not move. way: worse or
+  // better when most readings went that way (of all those read, or of those off usual when none went the other way), same
+  // when none moved, else mixed. null: one that is off now was not read.
+  const MOVED = 0.5;                                                   // no more than this is about the same
   function moved(rows, i) {
     const known = rows.filter(r => r.line), at = (r, n) => r.line[r.line.length - 1 - n];
     const both = known.filter(r => num(at(r, i)) && num(at(r, i + 1)));
-    if (!both.length || strained(known).some(r => !both.includes(r))) return null;
-    const far = (r, n) => Math.max(0, (at(r, n) - r.mid) / r.sd * (r.m.strain === 'above' ? 1 : -1));
-    return mean(both.map(r => far(r, i) - far(r, i + 1)));
+    if (!both.length || known.some(r => unwell(r.m, r.state) && !both.includes(r))) return null;
+    const side = (r, n) => { const v = Number(at(r, n).toFixed(r.m.digits)); return v > r.hi ? 'above' : v < r.lo ? 'below' : 'usual'; };
+    const far = (r, n) => { const z = (at(r, n) - r.mid) / r.sd * (r.m.strain === 'above' ? 1 : -1); return r.m.either ? Math.abs(z) : Math.max(0, z); };
+    const off = both.filter(r => [i, i + 1].some(n => unwell(r.m, side(r, n)))), moves = [];
+    for (const r of off) {
+      const by = far(r, i) - far(r, i + 1);
+      if (Math.abs(by) > MOVED) moves.push({ id: r.m.id, way: by > 0 ? 'worse' : 'better', up: at(r, i) > at(r, i + 1) });
+    }
+    const most = way => { const n = moves.filter(x => x.way === way).length; return n * 2 > (n === moves.length ? off : both).length; };
+    return { moves, way: most('worse') ? 'worse' : most('better') ? 'better' : moves.length ? 'mixed' : 'same' };
   }
   // nights: nights off in a row up to this one (0 = this one is not off); after: nights off in a row just before it.
-  // way: worse, better, same or null (not known) against the night before; better: for how many nights in a row.
+  // way: worse, better, same, mixed or null (not known) against the night before; moves: the readings that moved; better:
+  // for how many nights in a row.
   function trend(by, night, rows, all) {
     const off = isOff(rows), step = moved(rows, 0);
     let run = 0, better = 0;
     while (run < NIGHTS && isOff(judge(by, back(night, run + 1), all))) run++;
-    for (let d = step; d !== null && d <= -MOVED; d = better < LINE - 1 ? moved(rows, better) : null) better++;
-    return { nights: off ? run + 1 : 0, after: off ? 0 : run, better, way: step === null ? null : step >= MOVED ? 'worse' : better ? 'better' : 'same' };
+    for (let d = step; d && d.way === 'better'; d = better < LINE - 1 ? moved(rows, better) : null) better++;
+    return { nights: off ? run + 1 : 0, after: off ? 0 : run, better, way: step && step.way, moves: step ? step.moves : [] };
   }
 
   const listed = xs => xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1];

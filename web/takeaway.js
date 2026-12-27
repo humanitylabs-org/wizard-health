@@ -11,22 +11,39 @@
   const nightsOff = n => n + (n === 1 ? ' night off' : ' nights off');
   const nth = n => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 
+  // The readings that moved, when they did not go one way (#83): "heart steadier, temperature and breathing higher". Resting
+  // heart rate and HRV are the heart, unless one got better and the other worse.
+  function movesWords(moves) {
+    const heart = moves.filter(x => x.id === 'rhr' || x.id === 'hrv'), rest = moves.filter(x => !heart.includes(x)), said = new Map();
+    const add = (what, how) => said.set(how, [...(said.get(how) || []), what]), level = x => x.up ? 'higher' : 'lower';
+    if (heart.length && heart.every(x => x.way === heart[0].way)) add('heart', heart[0].way === 'better' ? 'steadier' : 'less steady');
+    else for (const x of heart) add(x.id === 'rhr' ? 'heart rate' : 'HRV', level(x));
+    for (const x of rest) add(x.id === 'temp' ? 'temperature' : 'breathing', x.way === 'better' ? 'closer to usual' : level(x));
+    return [...said].map(([how, what]) => listed(what) + ' ' + how).join(', ');
+  }
+
   // The rows under the card say which readings are off, so the card says what they cannot (#69): the overall picture, for
   // how long, which way it is going and one thing to do. One reading is named only when it stands out on its own.
   function offWords(off, trend, now) {
-    const strain = strained(off), hard = strain.filter(r => !r.bit), long = trend.nights > 1;
-    if (!strain.length) return ['Carry on', (trend.after ? 'Back from ' + nightsOff(trend.after) + '. ' : '') + 'Unusual, but nothing that ' + (now ? 'points' : 'pointed') + ' to stress or illness.'];
+    const strain = strained(off), hard = strain.filter(r => !r.bit), long = trend.nights > 1, mixed = trend.way === 'mixed';
+    if (!strain.length) return ['Carry on', (trend.after ? 'Back from ' + nightsOff(trend.after) + '. ' : '') + (long ? nth(trend.nights) + ' night off, but' : 'Unusual, but') + ' nothing that ' + (now ? 'points' : 'pointed') + ' to stress or illness.'];
     const way = now ? { worse: 'worse than yesterday', better: trend.better > 1 ? 'improving for ' + trend.better + ' nights' : 'better than yesterday', same: long ? 'no better yet' : '' }
       : { worse: 'worse than before', better: 'improving', same: long ? 'no better' : '' };
-    const facts = [long ? nth(trend.nights) + ' night off' : '', way[trend.way]].filter(Boolean).join(', ');
-    const tell = (action, picture) => [action, picture + (facts && (long ? ': ' : ', ') + facts) + '.'], still = long ? 'still ' : '';
+    // the one reading that stands out is named already, so only the others are, or how it moved when they did not
+    const one = strain.length === 1 && strain[0], others = mixed ? trend.moves.filter(x => !one || x.id !== one.m.id) : [], alone = mixed && !others.length;
+    if (alone) way.mixed = (trend.moves[0].way === 'better' ? 'closer to' : 'further from') + ' usual than ' + (now ? 'yesterday' : 'before');
+    else if (mixed) way.mixed = movesWords(others);
+    const nights = long ? nth(trend.nights) + ' night off' : '', facts = [nights, way[trend.way]].filter(Boolean).join(', ');
+    // a mixed night takes more words, so the rest is kept short: "Fighting something, 3rd night off: ..."
+    const tell = (action, picture) => [action, (mixed && !alone ? picture.replace(/^Your body (?:is|was) still (.)/, (_, c) => c.toUpperCase()) + (long ? ', ' + nights : '') + ': ' + way.mixed
+      : picture + (facts && (long ? ': ' : ', ') + facts)) + '.'], still = long ? 'still ' : '';
     if (strain.length > 1 && hard.length) {
       const ill = strain.some(r => r.m.id === 'temp' || r.m.id === 'breath');
       return tell((ill || long) && trend.way !== 'better' ? 'Rest, skip training' : 'Go easier', 'Your body ' + (!ill ? (now ? 'is ' : 'was ') + still + 'under stress'
         : (long ? (now ? 'is still ' : 'was still ') : now ? 'may be ' : 'may have been ') + 'fighting something'));
     }
     if (strain.length > 1) return tell('Don\u2019t push it', 'Your body ' + (now ? 'is ' : 'was ') + still + 'slightly off its usual');
-    const one = strain[0], action = one.bit ? 'Carry on' : 'Don\u2019t push it';
+    const action = one.bit ? 'Carry on' : 'Don\u2019t push it';
     if (trend.after) return [action, 'Nearly back to your usual after ' + nightsOff(trend.after) + '.'];
     return tell(action, (off.length > 1 ? 'Your ' : 'Only your ') + NAME[one.m.id] + (now ? ' is ' : ' was ') + (one.bit ? 'a bit ' : '') + (one.state === 'above' ? 'up' : 'down'));
   }
