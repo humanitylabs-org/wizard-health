@@ -1246,6 +1246,70 @@ class TakeawayTest(unittest.TestCase):
         self.assertIn('Ask any lab', blood(['grey'])['say'])
 
 
+class WaitingNightTest(unittest.TestCase):
+    """#60, switch waiting-night: last night is not in yet (web/waiting.js, run in node)."""
+    TODAY, YDAY, BEFORE = '2026-10-20', '2026-10-19', '2026-10-18'
+    IN = {'sleep': {'asleep_h': 7}, 'readiness': {'state': 'scored', 'score': 70}}
+
+    def js(self, call):
+        code = 'const W = require(' + json.dumps(str(ROOT / 'web' / 'waiting.js')) + '); console.log(JSON.stringify(' + call + '))'
+        return json.loads(subprocess.run(['node', '-e', code], capture_output=True, text=True, check=True).stdout)
+
+    def state(self, by, day, night, readiness_date=None, hour=8):
+        return self.js('W.state(' + json.dumps({'by': by, 'day': day, 'night': night, 'today': self.TODAY, 'hour': hour,
+                                                'sum': {'day': day, 'readiness_date': readiness_date or day}}) + ')')
+
+    def test_switch_is_off_by_default_and_reaches_the_page_only_when_on(self):
+        sys.path.insert(0, str(ROOT / 'app'))
+        import server as S
+        sw = next(x for x in S.SWITCHES if x['id'] == 'waiting-night')
+        self.assertEqual((sw['default'], sw['reason'], sw['issues']), (False, 'preference', ['humanitylabs-org/wizard-health#60']))
+        old = S.switch_on
+        try:
+            S.switch_on = lambda i: False
+            self.assertNotIn('waiting_night', S.status_info())
+            S.switch_on = lambda i: i == 'waiting-night'
+            self.assertIs(S.status_info()['waiting_night'], True)
+        finally:
+            S.switch_on = old
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_which_night_each_card_shows(self):
+        T, Y, B = self.TODAY, self.YDAY, self.BEFORE
+        cards = lambda w: (w['night'], w['recovery'], w['sleep'], w['scoring'], w['late'])
+        # the night is in: nothing waits
+        self.assertIsNone(self.state({T: self.IN, Y: self.IN}, T, T))
+        # nothing from today at all; or today has only activity so far
+        self.assertEqual(cards(self.state({Y: self.IN}, Y, Y)), (Y, Y, Y, False, True))
+        self.assertEqual(cards(self.state({T: {'load': {'value': 5}}, Y: self.IN}, T, Y, Y)), (Y, Y, Y, False, True))
+        # days behind: the last night there is
+        self.assertEqual(cards(self.state({B: self.IN}, B, B)), (B, B, B, False, True))
+        # slept, still being scored: the sleep is last night's, only the recovery is older
+        half = {'sleep': {'asleep_h': 7}, 'readiness': {'state': 'pending', 'score': None}}
+        self.assertEqual(cards(self.state({T: half, Y: self.IN}, T, T, Y)), (T, Y, T, True, True))
+        # no score will come: the older recovery is still marked, but nothing is waited for
+        none = dict(half, readiness={'state': 'unscorable', 'score': None})
+        self.assertEqual(cards(self.state({T: none, Y: self.IN}, T, T, Y)), (T, Y, T, False, False))
+        # a wearable that gives no recovery score is not late with one
+        self.assertIsNone(self.state({T: {'sleep': {'asleep_h': 7}}}, T, T))
+        # the night is still going on; and a box without a single night has nothing to wait with
+        self.assertIsNone(self.state({Y: self.IN}, Y, Y, hour=3))
+        self.assertIsNotNone(self.state({Y: self.IN}, Y, Y, hour=4))
+        self.assertIsNone(self.state({}, Y, None))
+
+    @unittest.skipUnless(shutil.which('node'), 'node is not installed')
+    def test_words_name_the_day_and_the_last_sync(self):
+        say = lambda scoring=False, **sync: self.js('W.words(' + json.dumps({'scoring': scoring}) + ", 'yesterday', "
+                                                    + json.dumps(dict({'name': 'WHOOP', 'when': 'today at 7:40', 'ago': '3 h ago', 'fresh': False, 'problem': ''}, **sync)) + ')')
+        self.assertEqual(say(), {'title': 'Waiting for last night\u2019s readings', 'say': 'Showing yesterday until your wearable syncs.',
+                                 'sync': 'WHOOP last synced today at 7:40 (3 h ago).'})
+        self.assertEqual(say(fresh=True)['sync'], 'WHOOP last synced today at 7:40 (3 h ago), without last night.')
+        self.assertEqual(say(problem='sign in again')['sync'], 'WHOOP: sign in again. WHOOP last synced today at 7:40 (3 h ago).')
+        self.assertEqual(say(when=None)['sync'], 'WHOOP has not synced yet.')
+        self.assertEqual(say(True, fresh=True), {'title': 'Last night is still being scored', 'say': 'Showing yesterday until it is done.',
+                                                'sync': 'WHOOP last synced today at 7:40 (3 h ago).'})
+
+
 class ViewTest(unittest.TestCase):
     """The one-screen view: picker, one focus card, the graph; every pop-up is the one sheet; band colours never use bare --danger."""
     web = Path(__file__).resolve().parent.parent / 'web'

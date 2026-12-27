@@ -156,7 +156,7 @@
   // The middle of his normal nights before this one, for the other cards; null while still learning or without a reading
   function usualOf(id, by, night) { const b = baselines(by, night)[id]; return b && num(b.mid) ? b.mid : null; }
 
-  const H = { MEASURES, STRAIN, usualOf, measure, snapshot, headline, listed };
+  const H = { MEASURES, STRAIN, usualOf, measure, nightOf, snapshot, headline, listed };
   if (typeof module === 'object' && module.exports) module.exports = H; else root.HealthSnapshot = H;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -175,8 +175,12 @@ function renderSnapshot(iso) {
   const head = h('h2', 'hl-title'), list = h('ul', 'hl-snap');
   head.append(h('span', 'tname', 'Snapshot'), ' ', h('span', 'tgloss', S.night ? dayName(S.night) : 'no readings yet'));
   if (tabbed()) {                                      // the takeaway (takeaway.js), then one row per reading (tabs.js)
-    const when = sel ? 'picked' : old ? 'old' : S.night && S.night < today ? 'waiting' : 'today';
-    box.replaceChildren(head, takeCard(HealthTakeaway.snapshot(S, when, S.night && dayName(S.night))), snapRows(S, iso, old));
+    const late = isOlder('night');                     // the banner says it is not last night's (waiting.js), so the card is a past night's
+    const when = sel || late && !old ? 'picked' : old ? 'old' : S.night && S.night < today ? 'waiting' : 'today';
+    const T = HealthTakeaway.snapshot(S, when, S.night && dayName(S.night));
+    if (late) Object.assign(T, { cls: 'is-older', chip: T.chip || dayName(S.night) });
+    box.replaceChildren(head, takeCard(T), snapRows(S, iso, old || late));
+    box.classList.toggle('is-older', late);
     return inkTakes();
   }
   let text = S.night ? window.HealthSnapshot.headline(S.measures) : 'No overnight readings in the last 30 days.';
