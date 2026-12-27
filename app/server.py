@@ -2124,7 +2124,7 @@ TOOLS = [
      'inputSchema': _RANGE, 'annotations': RO},
     {'name': 'health_trends', 'description': 'Averages and a day series over the last 7, 30 or 90 days for readiness, HRV, resting HR, sleep hours, sleep score, load and calories, with the change versus the previous period and the count of high/medium/low readiness days.',
      'inputSchema': {'type': 'object', 'properties': dict({'days': {'type': 'integer', 'enum': [7, 30, 90]}}, **_SRC), 'additionalProperties': False}, 'annotations': RO},
-    {'name': 'health_sleep', 'description': 'Main sleeps by date range, newest first: start/end, hours asleep and in bed, light/deep/REM, score, efficiency, respiratory rate, sleep need, naps. With the owner\'s naps switch on, `asleep_h` stays the night alone and `total_h` is the night plus `naps_h`.',
+    {'name': 'health_sleep', 'description': 'Main sleeps by date range, newest first: start/end, hours asleep and in bed, light/deep/REM, score, efficiency, respiratory rate, sleep need, naps. `asleep_h` stays the night alone and `total_h` is the night plus `naps_h`.',
      'inputSchema': _RANGE, 'annotations': RO},
     {'name': 'health_workouts', 'description': 'Workouts by date range, newest first: sport, start/end, minutes, load on the source scale, average and max HR, calories, distance, minutes per heart-rate zone 0-5.',
      'inputSchema': _RANGE, 'annotations': RO},
