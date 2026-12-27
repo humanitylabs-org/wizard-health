@@ -4,35 +4,54 @@
 // verdict's colour. The values themselves stay in the open under it. The words are pure (tests run them in node); the
 // drawing below uses app.js's helpers.
 (function (root) {
-  const { listed, STRAIN } = typeof module === 'object' && module.exports ? require('./snapshot.js') : root.HealthSnapshot;
+  const { listed, strained } = typeof module === 'object' && module.exports ? require('./snapshot.js') : root.HealthSnapshot;
   const NONE = '\u2013';
-  const start = t => t.charAt(0).toUpperCase() + t.slice(1);
-  const several = (xs, one, many) => listed(xs) + ' ' + (xs.length > 1 ? many : one);
   const NAME = { rhr: 'resting heart rate', hrv: 'HRV', temp: 'wrist temperature', breath: 'breathing rate' };
+
+  const nightsOff = n => n + (n === 1 ? ' night off' : ' nights off');
+  const nth = n => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+
+  // The rows under the card say which readings are off, so the card says what they cannot (#69): the overall picture, for
+  // how long, which way it is going and one thing to do. One reading is named only when it stands out on its own.
+  function offWords(off, trend, now) {
+    const strain = strained(off), hard = strain.filter(r => !r.bit), long = trend.nights > 1;
+    if (!strain.length) return ['Carry on', (trend.after ? 'Back from ' + nightsOff(trend.after) + '. ' : '') + 'Unusual, but nothing that ' + (now ? 'points' : 'pointed') + ' to stress or illness.'];
+    const way = { worse: 'worse than ', better: 'better than ' }[trend.way];
+    const facts = [long ? nth(trend.nights) + ' night off' : '', trend.better > 1 ? 'improving for ' + trend.better + ' nights'
+      : way ? way + (now ? 'yesterday' : 'before') : long && trend.way === 'same' ? (now ? 'no better yet' : 'no better') : ''].filter(Boolean).join(', ');
+    const tell = (action, picture) => [action, picture + (facts && (long ? ': ' : ', ') + facts) + '.'], still = long ? 'still ' : '';
+    if (strain.length > 1 && hard.length) {
+      const ill = strain.some(r => r.m.id === 'temp' || r.m.id === 'breath');
+      return tell((ill || long) && trend.way !== 'better' ? 'Rest, skip training' : 'Go easier', 'Your body ' + (!ill ? (now ? 'is ' : 'was ') + still + 'under stress'
+        : (long ? (now ? 'is still ' : 'was still ') : now ? 'may be ' : 'may have been ') + 'fighting something'));
+    }
+    if (strain.length > 1) return tell('Don\u2019t push it', 'Your body ' + (now ? 'is ' : 'was ') + still + 'slightly off its usual');
+    const one = strain[0], action = one.bit ? 'Carry on' : 'Don\u2019t push it';
+    if (trend.after) return [action, 'Nearly back to your usual after ' + nightsOff(trend.after) + '.'];
+    return tell(action, (off.length > 1 ? 'Your ' : 'Only your ') + NAME[one.m.id] + (now ? ' is ' : ' was ') + (one.bit ? 'a bit ' : '') + (one.state === 'above' ? 'up' : 'down'));
+  }
 
   // S: HealthSnapshot.snapshot(). when: 'today' (last night is in), 'waiting' (it is not, this is the night before),
   // 'picked' (a past day) or 'old' (nothing new since `since`).
   function snapshot(S, when, since) {
     // a reading this wearable has not sent for a month is not one that went missing last night
-    const rows = S.measures.filter(r => r.state !== 'missing' || r.last), names = rs => rs.map(r => NAME[r.m.id]);
+    const rows = S.measures.filter(r => r.state !== 'missing' || r.last);
     const is = (...s) => rows.filter(r => s.includes(r.state)), off = is('above', 'below'), ok = is('usual'), gone = is('missing'), young = is('learning');
     if (when === 'old') return { value: NONE, chip: 'Out of date', say: 'No new readings since ' + since + '. Check that your wearable is charged, worn and syncing.' };
     if (gone.length === rows.length) return { value: NONE, say: when === 'picked' ? 'No overnight readings for this day.' : 'No overnight readings yet. Keep your wearable on tonight.' };
-    const now = when === 'today', wait = when === 'waiting' ? 'Last night is not in yet. ' : '', be = now ? ['is', 'are'] : ['was', 'were'];
+    const now = when === 'today', wait = when === 'waiting' ? 'Last night is not in yet. ' : '';
     if (off.length) {
-      // The other side of usual than strain is unusual too, but nothing to act on
-      const strain = off.filter(r => r.state === STRAIN[r.m.id]), some = (state, bit) => names(off.filter(r => r.state === state && !!r.bit === bit));
-      const facts = start([['above', false, ' up'], ['below', false, ' down'], ['above', true, ' a bit up'], ['below', true, ' a bit down']]
-        .map(([state, bit, word]) => [some(state, bit), word]).filter(([xs]) => xs.length).map(([xs, word]) => several(xs, ...be) + word).join(', ')) + '.';
-      const out = { cls: 'c-md', value: String(off.length), unit: 'of ' + (off.length + ok.length) + ' unusual', say: wait + facts };
-      if (!now) return out;
-      if (strain.length > 1 && strain.some(r => !r.bit)) return Object.assign(out, { chip: 'Go easier', say: 'Go easier today. ' + facts });
-      return Object.assign(out, strain.length ? { chip: 'Watch it', say: facts + (strain.length > 1 ? ' See if they settle tonight.' : ' See if it settles tonight.') } : { say: facts + ' Nothing to change today.' });
+      const [action, say] = offWords(off, S.trend, now);
+      return Object.assign({ cls: 'c-md', value: String(off.length), unit: 'of ' + (off.length + ok.length) + ' unusual', say: wait + say }, now ? { chip: action } : {});
     }
     if (!ok.length) return { value: NONE, chip: 'Still learning', say: 'Health needs ' + young[0].need + ' nights to know your usual. Keep your wearable on at night.' };
-    if (gone.length || young.length) return { value: String(ok.length), unit: 'of ' + rows.length + ' usual', say: wait + [gone.length ? 'No reading for ' + listed(names(gone)) + '.' : '',
-      young.length ? 'Still learning your usual ' + listed(names(young)) + '.' : ''].filter(Boolean).join(' ') + (now ? ' The rest is as usual.' : ' The rest was as usual.') };
-    return { cls: 'c-hi', value: 'All usual', chip: now ? 'Carry on' : '', say: now ? 'Nothing unusual overnight, so follow your Activity target.' : wait + 'Nothing was unusual that night.' };
+    if (gone.length || young.length) {
+      const some = gone.length + young.length;
+      return { value: String(ok.length), unit: 'of ' + rows.length + ' usual', say: wait + (some > 1 ? some + ' readings are missing or still learning your usual.'
+        : gone.length ? 'No reading for ' + NAME[gone[0].m.id] + '.' : 'Still learning your usual ' + NAME[young[0].m.id] + '.') + (now ? ' The rest is as usual.' : ' The rest was as usual.') };
+    }
+    return { cls: 'c-hi', value: 'All usual', chip: now ? 'Carry on' : '', say: S.trend.after ? wait + 'Back to your usual after ' + nightsOff(S.trend.after) + '.' + (now ? ' Follow your Activity target.' : '')
+      : now ? 'Nothing unusual overnight, so follow your Activity target.' : wait + 'Nothing was unusual that night.' };
   }
 
   // F: GET api/fitness. The VO2max age against the real one; without them, the best number there is.
