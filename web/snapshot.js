@@ -94,7 +94,7 @@
   // One measure on one night. state: usual / above / below, learning (too few earlier nights to know his usual) or
   // missing (no reading that night; `last` is the newest one before it, if any). bit: above or below, but by no more
   // than two spreads (a bit off, not off). `value`, `lo` and `hi` are rounded as shown, and judged as shown, so the words never
-  // contradict the numbers.
+  // contradict the numbers. swing: how many spreads from his usual; lo2, hi2: where a bit off ends (#72).
   function measure(m, by, night, usual = baselines(by, night)) {
     const b = usual[m.id];
     if (!b) {
@@ -116,7 +116,7 @@
     // Direction: the newest three nights against the four before them, when each side has at least two
     const late = line.slice(-3).filter(num), early = line.slice(-7, -3).filter(num), step = late.length > 1 && early.length > 1 ? mean(late) - mean(early) : null;
     const state = value > hi ? 'above' : value < lo ? 'below' : 'usual';
-    return Object.assign(out, { state, bit: state !== 'usual' && value >= at(-2) && value <= at(2), value, mid, sd: b.sd, lo, hi, line,
+    return Object.assign(out, { state, bit: state !== 'usual' && value >= at(-2) && value <= at(2), value, mid, sd: b.sd, lo, hi, lo2: at(-2), hi2: at(2), swing: Math.abs(r.v - b.mid) / b.sd, line,
       used: b.used.length, since: b.level.length < b.pool.length ? back(night, b.level[b.level.length - 1].i) : null,
       direction: step === null ? null : step > b.sd ? 'rising' : step < -b.sd ? 'falling' : 'steady' });
   }

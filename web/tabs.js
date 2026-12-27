@@ -75,15 +75,42 @@ function snapUsual(r) {
   const off = Number((r.value - r.mid).toFixed(r.m.digits)), by = Math.abs(off).toFixed(r.m.digits);
   return (off ? (off > 0 ? '+' : '\u2212') + by + ' vs' : 'Same as') + ' your usual ' + snapNum(r, r.mid);
 }
+// Switch snapshot-swing (#72): how much that is for this owner, in his own night-to-night spreads, and drawn as a bar
+const swingOn = () => !!(ST && ST.snapshot_swing);
+const times = n => (n < 9.95 ? Number(n.toFixed(1)) : Math.round(n)) + '\u00d7';
+function snapSwing(r) {
+  if (r.state === 'usual') return r.value === r.mid ? 'Same as your usual' : 'Within your normal swing';
+  return times(r.swing) + ' your normal swing' + (r.swing < 1 ? ', but high' : '');      // a capped rise is never usual (#56)
+}
+// The normal band, the a-bit-off band around it and this night's dot. Every row has the same scale, so they compare at a
+// glance; a reading past the end is an arrow there. Drawn from the rounded numbers, so it never contradicts the words.
+const SWINGS = 8;
+function swingBar(r, cls) {
+  const at = v => 50 + 50 * Math.max(-1, Math.min(1, (v - r.mid) / r.sd / SWINGS)), pc = v => v.toFixed(1) + '%';
+  const svg = s('svg', { class: 'hl-swing ' + cls, 'aria-hidden': 'true' }), x = at(r.value), past = x <= 0 ? -1 : x >= 100 ? 1 : 0;
+  const band = (lo, hi, c) => s('rect', { x: pc(at(lo)), width: pc(at(hi) - at(lo)), y: 3, height: 6, rx: 3, class: c });
+  svg.append(s('rect', { x: 0, width: '100%', y: 5.5, height: 1, class: 'is-line' }), band(r.lo2, r.hi2, 'is-bit'), band(r.lo, r.hi, 'is-usual'));
+  if (!past) { svg.append(s('circle', { cx: pc(x), cy: 6, r: 5 })); return svg; }
+  const end = s('svg', { x: pc(x), overflow: 'visible' });
+  end.append(s('path', { d: past > 0 ? 'M-5 0L5 6L-5 12Z' : 'M5 0L-5 6L5 12Z' })); svg.append(end);
+  return svg;
+}
 function snapRow(r, old) {
   const m = r.m, L = r.last, [word, colour] = snapState(r), name = r.absolute ? 'Wrist temperature' : m.name, open = () => openReading(name, r);
   if (r.state === 'missing') return valueRow('', name, L ? 'Last: ' + snapNum(L, L.value) + ' ' + m.unit + ', ' + dayName(L.date) : 'Not sent by your wearable in the last 30 days', DASH, '', word, open);
-  return valueRow(old ? '' : colour, name, (r.state === 'learning' ? r.nights + ' of ' + r.need + ' nights' : snapUsual(r)) + ' \u00b7 ' + dayName(r.date), snapNum(r, r.value), m.unit, word, open);
+  const swing = swingOn(), young = r.state === 'learning', so = r.nights + ' of ' + r.need;
+  const far = young ? swing ? 'Too few nights yet (' + so + ')' : so + ' nights' : swing ? snapSwing(r) : snapUsual(r);
+  const li = valueRow(old ? '' : colour, name, far + ' \u00b7 ' + dayName(r.date), snapNum(r, r.value), m.unit, word, open);
+  if (swing && !young) li.children[0].append(swingBar(r, old ? '' : colour));
+  return li;
 }
+// What the bar and its label stand for, in the reading's own unit
+const swingNote = (r, bar) => note(snapUsual(r) + '. Your normal swing from night to night is about ' + r.sd.toFixed(1) + ' ' + r.m.unit + '.'
+  + (bar ? ' On the bar, the dark band is your normal range, the light band is a bit off and the dot is this night; an arrow is a night too far out to fit.' : ''));
 function openReading(name, r) {
   const d = r.state === 'missing' ? r.last : r, parts = [];
   if (d && d.line) parts.push(note('Your usual is ' + snapNum(d, d.lo) + ' to ' + snapNum(d, d.hi) + ' ' + r.m.unit + ', from ' + d.used + ' normal nights in the 30 before with the same wearable.'
-    + (d.since ? ' Nights before ' + short(d.since) + ' are left out, because your readings moved to a new level then.' : '')), snapLine(d),
+    + (d.since ? ' Nights before ' + short(d.since) + ' are left out, because your readings moved to a new level then.' : '')), ...(swingOn() ? [swingNote(d, d === r)] : []), snapLine(d),
     note((SNAP_DIR[d.direction] || 'Too few nights for a direction') + '. The line is the last two weeks, up to ' + short(d.date) + (d.source ? ', from ' + srcName(d.source) : '') + '.'));
   else parts.push(note(d ? 'Health needs ' + d.need + ' earlier nights to know your usual. It has ' + d.nights + '.' : 'Your wearable has not sent this in the last 30 days.'));
   openSheet(name, [...parts, note('Not a diagnosis.')], 'lab');
