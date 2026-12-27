@@ -1260,7 +1260,7 @@ class TakeawayTest(unittest.TestCase):
         for when in ('picked', 'waiting'):
             o = self.snap(when=when, trend={'nights': 2, 'way': 'better', 'better': 1}, **self.ILL)
             self.assertNotIn('chip', o)
-            self.assertTrue(o['say'].endswith('Your body was still fighting something: 2nd night off, better than before.'), o['say'])
+            self.assertTrue(o['say'].endswith('Your body was still fighting something: 2nd night off, improving.'), o['say'])
         self.assertTrue(o['say'].startswith('Last night is not in yet. '))
 
     def test_fitness(self):

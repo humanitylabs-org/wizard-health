@@ -16,9 +16,9 @@
   function offWords(off, trend, now) {
     const strain = strained(off), hard = strain.filter(r => !r.bit), long = trend.nights > 1;
     if (!strain.length) return ['Carry on', (trend.after ? 'Back from ' + nightsOff(trend.after) + '. ' : '') + 'Unusual, but nothing that ' + (now ? 'points' : 'pointed') + ' to stress or illness.'];
-    const way = { worse: 'worse than ', better: 'better than ' }[trend.way];
-    const facts = [long ? nth(trend.nights) + ' night off' : '', trend.better > 1 ? 'improving for ' + trend.better + ' nights'
-      : way ? way + (now ? 'yesterday' : 'before') : long && trend.way === 'same' ? (now ? 'no better yet' : 'no better') : ''].filter(Boolean).join(', ');
+    const way = now ? { worse: 'worse than yesterday', better: trend.better > 1 ? 'improving for ' + trend.better + ' nights' : 'better than yesterday', same: long ? 'no better yet' : '' }
+      : { worse: 'worse than before', better: 'improving', same: long ? 'no better' : '' };
+    const facts = [long ? nth(trend.nights) + ' night off' : '', way[trend.way]].filter(Boolean).join(', ');
     const tell = (action, picture) => [action, picture + (facts && (long ? ': ' : ', ') + facts) + '.'], still = long ? 'still ' : '';
     if (strain.length > 1 && hard.length) {
       const ill = strain.some(r => r.m.id === 'temp' || r.m.id === 'breath');
