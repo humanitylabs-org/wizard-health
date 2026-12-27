@@ -116,7 +116,7 @@
     // Direction: the newest three nights against the four before them, when each side has at least two
     const late = line.slice(-3).filter(num), early = line.slice(-7, -3).filter(num), step = late.length > 1 && early.length > 1 ? mean(late) - mean(early) : null;
     const state = value > hi ? 'above' : value < lo ? 'below' : 'usual';
-    return Object.assign(out, { state, bit: state !== 'usual' && value >= at(-2) && value <= at(2), value, mid, lo, hi, line,
+    return Object.assign(out, { state, bit: state !== 'usual' && value >= at(-2) && value <= at(2), value, mid, sd: b.sd, lo, hi, line,
       used: b.used.length, since: b.level.length < b.pool.length ? back(night, b.level[b.level.length - 1].i) : null,
       direction: step === null ? null : step > b.sd ? 'rising' : step < -b.sd ? 'falling' : 'steady' });
   }
@@ -133,10 +133,34 @@
     }
     return null;
   }
+  const judge = (by, night) => { const usual = baselines(by, night); return MEASURES.map(m => measure(m, by, night, usual)); };
   function snapshot(by, day, picked) {
-    const night = nightOf(by, day, picked);
-    const usual = night && baselines(by, night);
-    return { night, measures: night ? MEASURES.map(m => measure(m, by, night, usual)) : [] };
+    const night = nightOf(by, day, picked), measures = night ? judge(by, night) : [];
+    return { night, measures, trend: night ? trend(by, night, measures) : null };
+  }
+
+  // ---------- what one night's rows cannot say (#69): how long it has been off, and which way it is going ----------
+  // A night is off with one reading well off towards strain, or two a bit off; a single one a bit off is ordinary noise.
+  const strained = rows => rows.filter(r => r.state === STRAIN[r.m.id]);
+  const isOff = rows => { const s = strained(rows); return s.length > 1 || s.some(r => !r.bit); };
+  // How far towards strain the readings moved from night i + 1 to night i (0 = this one), in spreads per reading. Both
+  // nights are held against this night's usual, on the readings they share; null when one that is off now was not read.
+  const MOVED = 0.5;                                                   // less than this is about the same
+  function moved(rows, i) {
+    const known = rows.filter(r => r.line), at = (r, n) => r.line[r.line.length - 1 - n];
+    const both = known.filter(r => num(at(r, i)) && num(at(r, i + 1)));
+    if (!both.length || strained(known).some(r => !both.includes(r))) return null;
+    const far = (r, n) => Math.max(0, (at(r, n) - r.mid) / r.sd * (r.m.strain === 'above' ? 1 : -1));
+    return mean(both.map(r => far(r, i) - far(r, i + 1)));
+  }
+  // nights: nights off in a row up to this one (0 = this one is not off); after: nights off in a row just before it.
+  // way: worse, better, same or null (not known) against the night before; better: for how many nights in a row.
+  function trend(by, night, rows) {
+    const off = isOff(rows), step = moved(rows, 0);
+    let run = 0, better = 0;
+    while (run < NIGHTS && isOff(judge(by, back(night, run + 1)))) run++;
+    for (let d = step; d !== null && d <= -MOVED; d = better < LINE - 1 ? moved(rows, better) : null) better++;
+    return { nights: off ? run + 1 : 0, after: off ? 0 : run, better, way: step === null ? null : step >= MOVED ? 'worse' : better ? 'better' : 'same' };
   }
 
   const listed = xs => xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1];
@@ -156,7 +180,7 @@
   // The middle of his normal nights before this one, for the other cards; null while still learning or without a reading
   function usualOf(id, by, night) { const b = baselines(by, night)[id]; return b && num(b.mid) ? b.mid : null; }
 
-  const H = { MEASURES, STRAIN, usualOf, measure, nightOf, snapshot, headline, listed };
+  const H = { MEASURES, STRAIN, usualOf, measure, nightOf, snapshot, strained, headline, listed };
   if (typeof module === 'object' && module.exports) module.exports = H; else root.HealthSnapshot = H;
 })(typeof window !== 'undefined' ? window : globalThis);
 

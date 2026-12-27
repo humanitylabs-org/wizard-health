@@ -1181,30 +1181,74 @@ class TakeawayTest(unittest.TestCase):
         code = 'const T = require(' + json.dumps(str(ROOT / 'web' / 'takeaway.js')) + '); console.log(JSON.stringify(' + call + '))'
         return json.loads(subprocess.run(['node', '-e', code], capture_output=True, text=True, check=True).stdout)
 
-    def snap(self, when='today', last=True, bits=(), **states):
+    def snap(self, when='today', last=True, bits=(), trend=None, **states):
         rows = [{'m': {'id': k}, 'state': states.get(k, 'usual'), 'bit': k in bits, 'last': {} if last else None, 'need': 7} for k in ('rhr', 'hrv', 'temp', 'breath')]
-        return self.say('T.snapshot(' + json.dumps({'night': '2026-10-20', 'measures': rows}) + ',' + json.dumps(when) + ", 'Tue')")
+        trend = dict({'nights': 1, 'after': 0, 'way': None, 'better': 0}, **(trend or {}))
+        return self.say('T.snapshot(' + json.dumps({'night': '2026-10-20', 'measures': rows, 'trend': trend}) + ',' + json.dumps(when) + ", 'Tue')")
 
-    def test_snapshot_says_what_to_do(self):
-        o = self.snap(rhr='above', temp='above', hrv='below')
-        self.assertEqual((o['cls'], o['value'], o['unit'], o['chip']), ('c-md', '3', 'of 4 unusual', 'Go easier'))
-        self.assertEqual(o['say'], 'Go easier today. Resting heart rate and wrist temperature are up, HRV is down.')
-        self.assertEqual(self.snap(temp='above')['say'], 'Wrist temperature is up. See if it settles tonight.')
+    ILL = dict(rhr='above', temp='above', hrv='below')
+
+    def test_snapshot_says_what_the_rows_cannot(self):
+        # #69: the picture, how long, which way and what to do; the readings are listed right under it
+        o = self.snap(trend={'nights': 3, 'way': 'worse'}, **self.ILL)
+        self.assertEqual((o['cls'], o['value'], o['unit'], o['chip']), ('c-md', '3', 'of 4 unusual', 'Rest, skip training'))
+        self.assertEqual(o['say'], 'Your body is still fighting something: 3rd night off, worse than yesterday.')
+        o = self.snap(trend={'nights': 4, 'way': 'better', 'better': 2}, **self.ILL)
+        self.assertEqual((o['chip'], o['say']), ('Go easier', 'Your body is still fighting something: 4th night off, improving for 2 nights.'))
+        self.assertIn('11th night off, no better yet.', self.snap(trend={'nights': 11, 'way': 'same'}, **self.ILL)['say'])
+        self.assertEqual(self.snap(**self.ILL)['say'], 'Your body may be fighting something.')
+        # without a rise in temperature or breathing it is not called an illness
+        o = self.snap(rhr='above', hrv='below', trend={'way': 'worse'})
+        self.assertEqual((o['chip'], o['say']), ('Go easier', 'Your body is under stress, worse than yesterday.'))
         # a bit off is said as such, and only a reading that is well off asks for rest (#56)
-        o = self.snap(bits=('rhr', 'temp'), rhr='above', temp='above')
-        self.assertEqual((o['chip'], o['say']), ('Watch it', 'Resting heart rate and wrist temperature are a bit up. See if they settle tonight.'))
-        o = self.snap(bits=('temp',), rhr='above', temp='above')
-        self.assertEqual((o['chip'], o['say']), ('Go easier', 'Go easier today. Resting heart rate is up, wrist temperature is a bit up.'))
+        o = self.snap(bits=('rhr', 'temp'), rhr='above', temp='above', trend={'nights': 2, 'way': 'better', 'better': 1})
+        self.assertEqual((o['chip'], o['say']), ('Don\u2019t push it', 'Your body is still slightly off its usual: 2nd night off, better than yesterday.'))
+
+    def test_snapshot_names_a_reading_only_when_it_stands_out(self):
+        self.assertEqual(self.snap(temp='above')['say'], 'Only your wrist temperature is up.')
+        o = self.snap(bits=('hrv',), hrv='below', trend={'nights': 0, 'way': 'worse'})
+        self.assertEqual((o['chip'], o['say']), ('Carry on', 'Only your HRV is a bit down, worse than yesterday.'))
+        self.assertEqual(self.snap(bits=('hrv',), hrv='below', trend={'nights': 0, 'after': 3})['say'], 'Nearly back to your usual after 3 nights off.')
         # the good side of usual never asks for rest
-        self.assertEqual(self.snap(rhr='below', hrv='above')['say'], 'HRV is up, resting heart rate is down. Nothing to change today.')
-        o = self.snap()
+        o = self.snap(rhr='below', hrv='above', trend={'nights': 0})
+        self.assertEqual((o['chip'], o['say']), ('Carry on', 'Unusual, but nothing that points to stress or illness.'))
+        o = self.snap(trend={'nights': 0})
         self.assertEqual((o['cls'], o['value'], o['say']), ('c-hi', 'All usual', 'Nothing unusual overnight, so follow your Activity target.'))
+        self.assertEqual(self.snap(trend={'nights': 0, 'after': 1})['say'], 'Back to your usual after 1 night off. Follow your Activity target.')
+
+    @staticmethod
+    def nights(levels):
+        """40 steady nights; `levels` says how ill the newest are (0 none, 3 clearly), newest first; None = not worn."""
+        out = {}
+        for i in range(40):
+            x, d = levels[i] if i < len(levels) else 0, (END - dt.timedelta(days=i)).isoformat()
+            if x is not None:
+                out[d] = {'date': d, 'source': 'w', 'resting_hr_bpm': 50 + i % 3 + 4 * x, 'hrv_ms': 62 + i % 5 - 8 * x, 'skin_temp_delta_c': .3 * x,
+                          'respiratory_rate': 15.0, 'sleep': {'asleep_h': 7}}
+        return out
+
+    def trend(self, levels):
+        t = self.say('require(' + json.dumps(str(ROOT / 'web' / 'snapshot.js')) + ').snapshot(' + json.dumps(self.nights(levels)) + ',' + json.dumps(END.isoformat()) + ').trend')
+        return t['nights'], t['after'], t['way'], t['better']
+
+    def test_trend_counts_the_nights_and_the_way(self):
+        self.assertEqual(self.trend([3, 2, 2]), (3, 0, 'worse', 0))
+        self.assertEqual(self.trend([1.5, 2.5, 3.5, 3.5]), (4, 0, 'better', 2))
+        self.assertEqual(self.trend([3, 3]), (2, 0, 'same', 0))
+        self.assertEqual(self.trend([3]), (1, 0, 'worse', 0))
+        self.assertEqual(self.trend([0, 3, 3]), (0, 2, 'better', 1))
+        self.assertEqual(self.trend([]), (0, 0, 'same', 0))
+        # a night without readings is never counted or compared with
+        self.assertEqual(self.trend([3, None, 3]), (1, 0, None, 0))
 
     def test_snapshot_never_shows_missing_as_normal(self):
+        o = self.snap(temp='missing')
+        self.assertNotIn('cls', o)
+        self.assertEqual((o['value'], o['unit'], o['say']), ('3', 'of 4 usual', 'No reading for wrist temperature. The rest is as usual.'))
         o = self.snap(temp='missing', breath='learning')
         self.assertNotIn('cls', o)
         self.assertEqual((o['value'], o['unit']), ('2', 'of 4 usual'))
-        self.assertEqual(o['say'], 'No reading for wrist temperature. Still learning your usual breathing rate. The rest is as usual.')
+        self.assertEqual(o['say'], '2 readings are missing or still learning your usual. The rest is as usual.')
         gone = dict(rhr='missing', hrv='missing', temp='missing', breath='missing')
         for o in (self.snap(**gone), self.snap(last=False, **gone), self.snap(when='old')):
             self.assertNotIn('cls', o)
@@ -1214,9 +1258,9 @@ class TakeawayTest(unittest.TestCase):
 
     def test_snapshot_gives_advice_only_for_last_night(self):
         for when in ('picked', 'waiting'):
-            o = self.snap(when=when, rhr='above', hrv='below')
+            o = self.snap(when=when, trend={'nights': 2, 'way': 'better', 'better': 1}, **self.ILL)
             self.assertNotIn('chip', o)
-            self.assertTrue(o['say'].endswith('Resting heart rate was up, HRV was down.'), o['say'])
+            self.assertTrue(o['say'].endswith('Your body was still fighting something: 2nd night off, improving.'), o['say'])
         self.assertTrue(o['say'].startswith('Last night is not in yet. '))
 
     def test_fitness(self):
