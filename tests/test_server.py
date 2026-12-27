@@ -2298,6 +2298,88 @@ class FitnessTest(unittest.TestCase):
         self.assertNotIn('.', tile['value'])
 
 
+class NapsTest(unittest.TestCase):
+    """#59: with the switch naps-in-sleep on, naps count toward the day's sleep; off, nothing changes."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        os.environ['DATA_DIR'] = cls.tmp.name
+        spec = importlib.util.spec_from_file_location('health_server_naps', ROOT / 'app' / 'server.py')
+        S = cls.S = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(S)
+        c = Connector('wizard-noop', 'NOOP', 'noop', 'Strain', 21, 14)
+        cls.d = d = END.isoformat()
+        c.change(d, sleep=dict(c.days[d][0]['sleep'], asleep_h=6.3, need_h=9.5, naps=[
+            {'start': d + 'T13:00:00.000Z', 'end': d + 'T18:20:00.000Z', 'asleep_h': None}]))
+        cls.srv = serve(c.handler())
+        S.GRANTS_FILE, S.ENV_SOURCES = '/nonexistent', [['wizard-noop', f'http://127.0.0.1:{cls.srv.server_address[1]}']]
+        S.KNOWN = [dict(k, base='http://127.0.0.1:9') for k in S.KNOWN]
+        S.pull_all(force=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+        cls.tmp.cleanup()
+
+    def on(self):
+        old, self.S.switch_on = self.S.switch_on, lambda i: i == 'naps-in-sleep'
+        self.addCleanup(setattr, self.S, 'switch_on', old)
+
+    def test_off_by_default_changes_nothing(self):
+        s = self.S.daily_summary({})
+        self.assertIn('slept 6h 18m (sleep score', s['text'])
+        self.assertEqual((s['sleep_band']['word'], s['sleep_band']['pct_of_need']), ('Short', 66))
+        self.assertNotIn('total_h', s['sleep'])
+        sw = next(x for x in self.S.switches_doc()['switches'] if x['id'] == 'naps-in-sleep')
+        self.assertEqual((sw['on'], sw['reason'], sw['issues']), (False, 'preference', ['humanitylabs-org/wizard-health#59']))
+
+    def test_on_counts_the_nap_everywhere_but_the_night(self):
+        self.on()
+        s = self.S.daily_summary({})
+        self.assertIn('slept 11h 38m (6h 18m at night + 5h 20m nap, sleep score 85%)', s['text'])
+        self.assertEqual((s['sleep_band']['word'], s['sleep']['asleep_h'], s['sleep']['naps_in_bed']), ('Enough', 6.3, True))
+        day = self.S.days_list({'from': self.d, 'to': self.d})['days'][0]
+        self.assertEqual((day['sleep_band']['colour'], day['sleep']['end']), ('green', self.d + 'T07:30:00.000Z'))
+        self.assertAlmostEqual(self.S.trends({'days': 7})['series'][-1]['sleep_hours'], 11 + 38 / 60, 3)
+        self.assertEqual(self.S.sleep_list({})['sleep'][0]['asleep_h'], 6.3)
+        now = dt.datetime.fromisoformat(self.d + 'T20:00:00+00:00')
+        tile = self.S.report_section({'date': self.d}, now=now)['sections'][0]['card']['tiles'][1]
+        self.assertEqual((tile['value'], tile['word'], tile['note']), ('11h 38m', 'Enough', '122% of 9h 30m needed, 5h 20m of it napping'))
+        self.assertEqual(self.S.wake_info({'date': self.d}, now=now)['woke_at'], self.d + 'T07:30:00.000Z')
+
+    def test_which_naps_count(self):
+        def nap(a, b, **kw):
+            return dict({'start': f'2026-10-20T{a}:00Z', 'end': f'2026-10-20T{b}:00Z', 'asleep_h': None}, **kw)
+
+        def out(*naps):
+            sl = {'start': '2026-10-20T00:00:00Z', 'end': '2026-10-20T07:00:00Z', 'asleep_h': 6, 'naps': list(naps)}
+            sl = self.S._with_naps({'sleep': sl})['sleep']
+            return sl.get('total_h'), sl.get('naps_counted'), sl.get('naps_in_bed')
+        self.assertEqual(out(nap('13:00', '14:00', asleep_h=.5, in_bed_h=.9)), (6.5, 1, False))      # asleep time first
+        self.assertEqual(out(nap('13:00', '14:00', in_bed_h=.75)), (6.75, 1, True))                  # then time in bed
+        self.assertEqual(out(nap('13:00', '14:00'), nap('16:00', '17:00', asleep_h=1)), (8, 2, True))  # then start to end
+        self.assertEqual(out(nap('13:00', '14:00'), nap('13:00', '14:00')), (7, 1, True))            # sent twice
+        self.assertEqual(out(nap('06:00', '07:30')), (None, None, None))                             # part of the night
+        self.assertEqual(out(nap('14:00', '13:00'), {'asleep_h': None}), (None, None, None))         # nothing to count
+        self.assertEqual(self.S._with_naps({'sleep': None}), {'sleep': None})
+        no_night = {'sleep': {'asleep_h': None, 'naps': [nap('13:00', '14:00')]}}
+        self.assertEqual(self.S._with_naps(no_night), no_night)
+
+    def test_words(self):
+        js = lambda e: json.loads(subprocess.run(['node', '-e', f"const W=require({json.dumps(str(ROOT / 'web/words.js'))});"
+                                                  f'console.log(JSON.stringify({e}))'], capture_output=True, text=True, check=True).stdout)
+        sl = "{asleep_h: 6.3, need_h: 9.5, naps_h: 5.3333, naps_counted: 1, total_h: 11.6333}"
+        self.assertEqual(js(f'[W.slept({sl}), W.napSplit({sl}), W.slept({{asleep_h: 7}}), W.napSplit({{asleep_h: 7}})]'),
+                         [11.6333, '6h 18m at night + 5h 20m nap', 7, ''])
+        self.assertEqual(js("W.sleepSay(470, 583, 456, true)"), 'As much as a normal night, but you are still 1h 53m behind from earlier short nights.')
+        self.assertEqual(js("W.recoveryVsSleep(80, 6.3, 9.5, false, true)"), 'Short night, but your heart still looks rested.')
+        self.assertEqual(js("W.recoveryVsSleep(50, 6.3, 9.5, false, true)"), 'Your heart coped, but a short night is holding this back.')
+        self.assertIn('Sleep: 11h 38m asleep (6h 18m at night + 5h 20m nap) of 9h 30m needed (122%, Enough). All the sleep you needed.',
+                      js(f"W.dayContext({{readiness: {{score: 80}}, sleep: {sl}}}, {{date: '2026-10-20'}}).message"))
+
+
 class PackagingTest(unittest.TestCase):
     """wizard-os#1711: Health ships as source (the box mounts the repo at /app); no inline payload in the compose."""
 

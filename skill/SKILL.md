@@ -1,7 +1,7 @@
 ---
 name: wizard-health
 description: Use when the owner asks about his health, recovery, readiness, HRV, sleep, strain, workouts or trends.
-version: 0.27.1
+version: 0.28.0
 author: Humanity Labs
 license: MIT
 metadata:
@@ -15,6 +15,7 @@ The owner's health tracker at `/wizard-health/`. It reads every wearable connect
 
 - "How did I sleep / what's my recovery today / am I ready to train": `health_daily_summary` (omit `day` for the latest). It carries the screen's one traffic light (green good, yellow okay, red needs attention): `recovery_colour`, `sleep_band` (`colour`, `word`, `pct_of_need`) and `activity_match` (`colour`, `word`, `target`); `health_days` rows carry the same fields. For any activity alert, reminder or message, send `activity_say` as it is (e.g. "Rest day: 0 active minutes, stay under 45."). "Right amount" is not a goal reached: say a daily goal was passed only when `activity_match.daily_goal_reached` is true, and never on a day where `rest` is true. When `activity_match.incomplete` is true the wearable has not sent the whole day: say the day is incomplete, never that nothing more is needed. Readiness is scored after waking, so early in the day the summary reports the latest scored day (`readiness_date`); say which day it is.
 - Specific dates or weeks: `health_days` with `from`/`to` (YYYY-MM-DD, inclusive). Sleep only: `health_sleep`. Workouts: `health_workouts` (sport, minutes, load, HR, calories, zones).
+- Naps: when a day's `sleep` has `total_h`, the owner counts naps: his sleep that day is `total_h` = `asleep_h` (the night alone) + `naps_h`, and `sleep_band` is judged on `total_h`. `naps_in_bed` true means some nap had no asleep time, so its time in bed was counted: say so if he asks how exact it is. Heart rate, HRV and temperature are from the night alone.
 - "How am I trending": `health_trends` with `days` 7, 30 or 90 (averages, change vs the previous period, high/medium/low readiness counts).
 - Use the source's own words from `labels`: WHOOP calls readiness "Recovery", sleep score "Sleep performance" and the day's load "Strain" (0-21). Bands: high 67-100, medium 34-66, low 0-33 (WHOOP green/yellow/red). HRV is RMSSD in ms; skin temperature in Celsius; sleep hours exclude awake time.
 - Say how fresh the data is (`last_sync` from the source) and don't give medical diagnoses. If a value is missing, say the wearable has not scored it yet.
